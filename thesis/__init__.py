@@ -8,8 +8,8 @@ The pipeline, in order:
     data.py         1. load prices, remove unusable series
     correlation.py  2. one correlation matrix per year
     graph.py        3. correlation matrix -> graph
-    centrality.py   4. rank bonds by how central they are in the graph
-    backtest.py     5. hold the chosen bonds for a year, measure the result
+    centrality.py   4. score bonds by how central they are, pick the m most central or peripheral
+    evaluate.py     5. hold the chosen bonds for a year, measure the result
     metrics.py         (the performance measures used in step 5)
     grid_search.py  6. repeat for every combination of settings
 

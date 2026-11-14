@@ -11,7 +11,8 @@ import numpy as np
 import pandas as pd
 
 from thesis import config
-from thesis.backtest import evaluate_portfolio, split_by_year
+from thesis.data import split_by_year
+from thesis.evaluate import equal_weights, evaluate_portfolio
 
 
 def run_random_baseline(returns: pd.DataFrame, rf_returns: pd.Series,
@@ -26,8 +27,9 @@ def run_random_baseline(returns: pd.DataFrame, rf_returns: pd.Series,
     rows = []
     for m in config.PORTFOLIO_SIZES:
         for draw in range(config.RANDOM_PORTFOLIOS):
-            holdings = {year + 1: rng.choice(n_bonds, size=m, replace=False) for year in formation_years}
-            rows.append({"m": m, "draw": draw, **evaluate_portfolio(returns_by_year, rf_by_year, holdings)})
+            weights = {year + 1: equal_weights(rng.choice(n_bonds, size=m, replace=False), n_bonds)
+                       for year in formation_years}
+            rows.append({"m": m, "draw": draw, **evaluate_portfolio(returns_by_year, rf_by_year, weights)})
         if verbose:
             print(f"  m={m}: {config.RANDOM_PORTFOLIOS} random portfolios", flush=True)
     return pd.DataFrame(rows)

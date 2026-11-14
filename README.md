@@ -42,8 +42,8 @@ The pipeline runs top to bottom in this order:
 | 1 | [thesis/data.py](thesis/data.py) | Loads prices, removes 200 unusable series (duplicates, cash, broken or stale data) | — |
 | 2 | [thesis/correlation.py](thesis/correlation.py) | One correlation matrix per year from all 125-day rolling windows in the year; optional Ledoit–Wolf shrinkage | 3.1 |
 | 3 | [thesis/graph.py](thesis/graph.py) | Correlation (or covariance) matrix → adjacency matrix (8 graph types, threshold θ) | 3.2–3.3 |
-| 4 | [thesis/centrality.py](thesis/centrality.py) | Degree, Katz, Katz-min, exponential, their subgraph versions, NBTW (resolvent and exponential), betweenness | 2.1, 3.4 |
-| 5 | [thesis/backtest.py](thesis/backtest.py) | Holds the chosen bonds for a year, produces daily portfolio returns | 2.2, 4 |
+| 4 | [thesis/centrality.py](thesis/centrality.py) | Degree, Katz, Katz-min, exponential, their subgraph versions, NBTW (resolvent and exponential), betweenness; weights of the m most central or peripheral bonds | 2.1, 3.4 |
+| 5 | [thesis/evaluate.py](thesis/evaluate.py) | Holds the chosen bonds for a year, produces daily portfolio returns | 2.2, 4 |
 | | [thesis/metrics.py](thesis/metrics.py) | Sharpe, Sortino, drawdown, VaR, … — one function per metric | 2.3 |
 | 6 | [thesis/grid_search.py](thesis/grid_search.py) | Runs steps 2–5 for every combination of settings | 4 |
 
@@ -131,7 +131,7 @@ in year *y + 1*, with equal weights.
   the graph equals the positive one.
 - **Ties** between equally central bonds (e.g. isolated nodes) for the last
   places of a portfolio are not broken at all: those places are shared
-  evenly by all tied bonds (`backtest.select_weights`), the average portfolio
+  evenly by all tied bonds (`centrality.select_weights`), the average portfolio
   over every random tie-break. With random tie-breaking, the best training
   strategies turned out to be mostly lucky draws: rechecked with 20 other
   seeds, the median Sharpe ratio (SR_Lo) of the top 100 fell from 0.66 to

@@ -101,7 +101,7 @@ CENTRALITIES = [
     *[(measure, b) for b in EXPONENTIAL_BETAS for measure in (nbtw_exponential, nbtw_exponential_subgraph)],
 ]
 
-# ------------------------------------------------------------- 5. backtest
+# ----------------------------------------------------------- 5. evaluation
 PORTFOLIO_SIZES = (10, 15, 20, 25, 30, 40, 50, 75, 100)   # m, number of bonds held (the paper: 10)
 SELECTIONS = ("central", "peripheral")
 

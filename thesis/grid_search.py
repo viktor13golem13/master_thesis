@@ -33,8 +33,10 @@ import numpy as np
 import pandas as pd
 
 from thesis import config, simple_rules
-from thesis.backtest import select_weights, split_by_year, weighted_portfolio_returns
+from thesis.centrality import select_weights
 from thesis.correlation import correlation_for_year, volatilities_for_year
+from thesis.data import split_by_year
+from thesis.evaluate import portfolio_returns
 from thesis.graph import Graph, GraphType, adjacency_matrix, matched_threshold
 from thesis.metrics import LOWER_IS_BETTER, all_metrics, metric_name
 from thesis.parallel import parallel_map
@@ -114,17 +116,20 @@ def run_grid_search(
 
     if verbose:
         print(f"Evaluating {len(graph_configs)} graph configurations...", flush=True)
-    rows = []
+    tables = []                     # one small DataFrame per graph configuration: far less memory than dicts
+    n_strategies = 0
     series = SeriesStore()
     for done, result in enumerate(parallel_map(evaluate_graph_config, graph_configs, data, processes), 1):
-        rows.extend(series.number_strategies(result))
+        tables.append(pd.DataFrame(series.number_strategies(result)))
+        n_strategies += len(result)
         if verbose and (done % 25 == 0 or done == len(graph_configs)):
-            print(f"  {done}/{len(graph_configs)} done ({len(rows)} strategies)", flush=True)
-    rows.extend(series.number_strategies(evaluate_simple_rules(data)))
+            print(f"  {done}/{len(graph_configs)} done ({n_strategies} strategies)", flush=True)
+    tables.append(pd.DataFrame(series.number_strategies(evaluate_simple_rules(data))))
 
     rank_column = metric_name(config.RANK_BY)
     best_first_ascending = rank_column in LOWER_IS_BETTER
-    results = pd.DataFrame(rows).sort_values(rank_column, ascending=best_first_ascending, ignore_index=True)
+    results = pd.concat(tables, ignore_index=True).infer_objects()    # text columns back to string dtype
+    results = results.sort_values(rank_column, ascending=best_first_ascending, ignore_index=True)
     return results, series.matrix()
 
 
@@ -252,7 +257,7 @@ def strategy_rows(settings: dict, scores_by_year: dict, data: SearchData) -> lis
             for year, scores in scores_by_year.items():
                 weights[year + 1] = select_weights(scores, selection, m)
 
-            daily = weighted_portfolio_returns(data.returns_by_year, weights)
+            daily = portfolio_returns(data.returns_by_year, weights)
             rf = np.concatenate([data.rf_by_year[year] for year in sorted(weights)])
             bonds_held = np.mean([np.count_nonzero(w) for w in weights.values()])
             rows.append({**settings, "selection": selection, "m": m, "bonds_held": bonds_held,

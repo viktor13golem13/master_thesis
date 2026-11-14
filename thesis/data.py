@@ -32,6 +32,11 @@ def daily_returns(prices: pd.DataFrame | pd.Series) -> pd.DataFrame | pd.Series:
     return prices.pct_change(fill_method=None).iloc[1:]
 
 
+def split_by_year(series: pd.DataFrame | pd.Series, years: list[int]) -> dict[int, np.ndarray]:
+    """The rows of each requested calendar year, as numpy arrays."""
+    return {y: series.loc[series.index.year == y].to_numpy(dtype=float) for y in years}
+
+
 # ------------------------------------------- step 0: building train and test
 
 def build_train_test() -> tuple[pd.DataFrame, pd.DataFrame]:

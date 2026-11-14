@@ -13,8 +13,7 @@ import numpy as np
 import pandas as pd
 
 from thesis import config
-from thesis.backtest import split_by_year
-from thesis.data import daily_returns, load_dataset
+from thesis.data import daily_returns, load_dataset, split_by_year
 from thesis.overfitting import backtest_overfitting, deflated_sharpe_ratio, expected_best_of
 
 CSCV_BLOCKS = 10

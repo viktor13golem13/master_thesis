@@ -20,7 +20,8 @@ import gurobipy as gp
 from gurobipy import GRB
 
 from thesis import config
-from thesis.backtest import evaluate_portfolio, evaluate_weighted_portfolio, split_by_year
+from thesis.data import split_by_year
+from thesis.evaluate import equal_weights, evaluate_portfolio
 from thesis.metrics import metric_name
 
 
@@ -42,20 +43,18 @@ def run_miqp_baseline(returns: pd.DataFrame, rf_returns: pd.Series,
     for weighting in config.MIQP_WEIGHTINGS:
         for objective in config.MIQP_OBJECTIVES:
             for m in config.PORTFOLIO_SIZES:
-                if weighting == "equal":
-                    holdings, gaps = {}, []
-                    for year in formation_years:
+                weights, gaps = {}, []
+                for year in formation_years:
+                    if weighting == "equal":
                         bonds, gap = best_bonds(formation_returns[year], m, objective)
-                        holdings[year + 1] = bonds
+                        weights[year + 1] = equal_weights(bonds, returns.shape[1])
                         gaps.append(gap)
-                    metrics = evaluate_portfolio(returns_by_year, rf_by_year, holdings)
-                    bonds_held, max_gap = float(m), max(gaps)
-                else:
-                    weights = {year + 1: best_weights(formation_returns[year], m, objective)
-                               for year in formation_years}
-                    metrics = evaluate_weighted_portfolio(returns_by_year, rf_by_year, weights)
-                    bonds_held = float(np.mean([np.count_nonzero(w) for w in weights.values()]))
-                    max_gap = 0.0                # a convex problem: always solved exactly
+                    else:
+                        weights[year + 1] = best_weights(formation_returns[year], m, objective)
+                        gaps.append(0.0)         # a convex problem: always solved exactly
+                metrics = evaluate_portfolio(returns_by_year, rf_by_year, weights)
+                bonds_held = float(np.mean([np.count_nonzero(w) for w in weights.values()]))
+                max_gap = max(gaps)
                 rows.append({"weighting": weighting, "objective": objective, "m": m,
                              "bonds_held": bonds_held, "max_gap": max_gap, **metrics})
                 if verbose:

@@ -16,8 +16,8 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 from thesis import config  # noqa: E402
-from thesis.backtest import equal_weight_benchmark, split_by_year  # noqa: E402
-from thesis.data import daily_returns, load_dataset  # noqa: E402
+from thesis.data import daily_returns, load_dataset, split_by_year  # noqa: E402
+from thesis.evaluate import evaluate_portfolio  # noqa: E402
 from thesis.grid_search import run_grid_search  # noqa: E402
 from thesis.metrics import all_metrics  # noqa: E402
 
@@ -47,7 +47,9 @@ def main():
 
     # Benchmarks: every bond with equal weight, and the Vanguard bond ETF
     rf_by_year = split_by_year(rf_returns, holding_years)
-    equal_weight = equal_weight_benchmark(split_by_year(returns, holding_years), rf_by_year, holding_years)
+    n_bonds = returns.shape[1]
+    equal_weight = evaluate_portfolio(split_by_year(returns, holding_years), rf_by_year,
+                                      {year: np.full(n_bonds, 1 / n_bonds) for year in holding_years})
     vanguard_returns = daily_returns(dataset.benchmark).loc[returns.index]
     vanguard = all_metrics(
         np.concatenate(list(split_by_year(vanguard_returns, holding_years).values())),

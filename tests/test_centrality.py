@@ -6,7 +6,7 @@ from scipy.linalg import expm
 
 from thesis.centrality import (
     degree, exponential, exponential_subgraph, katz, katz_min, katz_subgraph,
-    nbtw, nbtw_exponential, nbtw_exponential_subgraph, nbtw_matrix, rank_by_centrality,
+    nbtw, nbtw_exponential, nbtw_exponential_subgraph, nbtw_matrix, rank_by_centrality, select_weights,
 )
 from thesis.graph import Graph
 
@@ -148,3 +148,18 @@ def test_nbtw_exponential_does_not_overflow_on_dense_graphs():
     A = np.ones((300, 300)) - np.eye(300)                     # ρ = 299
     scores = nbtw_exponential(Graph(A, weighted=False), 1.0)
     assert np.all(np.isfinite(scores)) and np.all(scores > 0)
+
+
+def test_select_weights_without_ties_is_equal_weight_on_m_bonds():
+    scores = np.array([5.0, 1.0, 4.0, 2.0, 3.0])
+    assert np.allclose(select_weights(scores, "central", 2), [0.5, 0, 0.5, 0, 0])
+    assert np.allclose(select_weights(scores, "peripheral", 2), [0, 0.5, 0, 0.5, 0])
+
+
+def test_select_weights_shares_the_last_places_among_tied_bonds():
+    # one bond clearly peripheral, then four tied for the remaining two places
+    scores = np.array([9.0, 1.0, 1.0 + 1e-14, 1.0, 1.0, 0.5])
+    weights = select_weights(scores, "peripheral", 3)
+    assert np.isclose(weights[5], 1 / 3)
+    assert np.allclose(weights[1:5], 2 / (3 * 4))
+    assert weights[0] == 0 and np.isclose(weights.sum(), 1)

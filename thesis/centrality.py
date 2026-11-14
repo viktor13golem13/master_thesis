@@ -235,7 +235,35 @@ def _nbtw_exponential_by_beta(A: np.ndarray, rho: float) -> dict[int, np.ndarray
     return result
 
 
-# ---------------------------------------------------------------- ranking
+# ------------------------------------------------- from scores to a portfolio
+
+def select_weights(scores: np.ndarray, selection: str, m: int) -> np.ndarray:
+    """
+    Portfolio weights of the m most central ("central") or most peripheral
+    ("peripheral") bonds: 1/m each.
+
+    When several bonds tie for the last places (see tie_values), e.g. many
+    isolated nodes, those places are split evenly over all tied bonds: with
+    k bonds clearly in and t tied, each tied bond gets (m - k) / (m t). This
+    is the average portfolio over every random way of breaking the tie, so
+    the result does not depend on luck; the portfolio then holds more than
+    m bonds.
+    """
+    values = tie_values(scores)
+    if selection == "peripheral":
+        values = -values
+    elif selection != "central":
+        raise ValueError(f"Unknown selection {selection!r}")
+    boundary = np.sort(values)[::-1][m - 1]          # value of the m-th best bond
+    clearly_in = values > boundary
+    tied = values == boundary
+
+    weights = np.zeros(len(scores))
+    weights[clearly_in] = 1.0 / m
+    weights[tied] = (m - clearly_in.sum()) / (m * tied.sum())
+    return weights
+
+
 
 def tie_values(scores: np.ndarray) -> np.ndarray:
     """
@@ -250,7 +278,7 @@ def tie_values(scores: np.ndarray) -> np.ndarray:
 def rank_by_centrality(scores: np.ndarray, rng: np.random.Generator) -> np.ndarray:
     """
     Node indices from most to least central, ties (see tie_values) in random
-    order. The grid search does not use this (see backtest.select_weights);
+    order. The grid search does not use this (see select_weights);
     the seed check does, to show how much a random tie-break can change.
     """
     return np.lexsort((rng.random(len(scores)), -tie_values(scores)))

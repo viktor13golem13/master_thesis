@@ -3,7 +3,7 @@ How much would a strategy's result depend on luck if ties were broken randomly?
 
 On sparse graphs the m most peripheral bonds can be a draw among many tied
 bonds (e.g. isolated nodes). The grid search avoids luck by sharing the
-tied places among all tied bonds (backtest.select_weights). This module
+tied places among all tied bonds (centrality.select_weights). This module
 shows what random tie-breaking (centrality.rank_by_centrality) would have
 given instead: each strategy is re-evaluated with n_seeds random
 tie-breaks, which can be compared with the shared-places result.
@@ -15,8 +15,8 @@ import numpy as np
 import pandas as pd
 
 from thesis import config
-from thesis.backtest import evaluate_portfolio, select_bonds
 from thesis.centrality import rank_by_centrality
+from thesis.evaluate import equal_weights, evaluate_portfolio
 from thesis.graph import GraphType
 from thesis.grid_search import GraphConfig, SearchData, build_graph
 from thesis.parallel import parallel_map
@@ -76,12 +76,13 @@ def _seed_task(task, shared):
     for row in group.itertuples():
         key = _centrality_key(row)
         for seed in range(1, n_seeds + 1):
-            holdings = {}
+            weights = {}
             for year in data.formation_years:
                 rng = np.random.default_rng([graph_config.seed(), year, seed])
                 ranking = rank_by_centrality(scores[key][year], rng)
-                holdings[year + 1] = select_bonds(ranking, row.selection, row.m)
-            metrics = evaluate_portfolio(data.returns_by_year, data.rf_by_year, holdings)
+                best_first = ranking if row.selection == "central" else ranking[::-1]
+                weights[year + 1] = equal_weights(best_first[:row.m], len(ranking))
+            metrics = evaluate_portfolio(data.returns_by_year, data.rf_by_year, weights)
             rows.append({"strategy": row.Index, "seed": seed, **metrics})
     return rows
 
