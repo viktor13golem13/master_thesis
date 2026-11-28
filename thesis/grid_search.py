@@ -56,15 +56,28 @@ class GraphConfig:
 
 
 def all_graph_configs() -> list[GraphConfig]:
-    """Every combination of the graph settings in config ("damped" only up to config.DAMPED_MAX_THRESHOLD)."""
+    """Every combination of the graph settings in config that is tried (see is_tried)."""
     return [
         GraphConfig(matrix, weighting, shrink, graph_type, threshold)
         for matrix, weighting, shrink, graph_type, threshold in itertools.product(
             config.GRAPH_MATRICES, config.WINDOW_WEIGHTINGS, config.SHRINKAGE_OPTIONS,
             config.GRAPH_TYPES, config.THRESHOLDS,
         )
-        if graph_type.sign != "damped" or threshold <= config.DAMPED_MAX_THRESHOLD
+        if is_tried(matrix, shrink, graph_type, threshold)
     ]
+
+
+def is_tried(matrix: str, shrink: bool, graph_type: GraphType, threshold: float) -> bool:
+    """
+    False for the combinations left out: "damped" above config.DAMPED_MAX_THRESHOLD,
+    and semicorrelation graphs that are shrunk or not "positive" (their entries
+    are never negative, so every sign gives the same graph).
+    """
+    if graph_type.sign == "damped" and threshold > config.DAMPED_MAX_THRESHOLD:
+        return False
+    if matrix in config.SEMICORRELATION_MATRICES:
+        return not shrink and graph_type.sign == "positive"
+    return True
 
 
 @dataclass
@@ -171,15 +184,17 @@ def prepare_search_data(returns, rf_returns, formation_years, processes=None) ->
 
 
 def compute_correlations(returns, formation_years, processes=None) -> dict:
-    """Every yearly correlation and covariance matrix (each window weighting and shrinkage option), in parallel."""
-    tasks = list(itertools.product(config.GRAPH_MATRICES, config.WINDOW_WEIGHTINGS,
-                                   config.SHRINKAGE_OPTIONS, formation_years))
+    """Every yearly graph matrix (each window weighting and shrinkage option), in parallel."""
+    tasks = [(matrix, weighting, shrink, year)
+             for matrix, weighting, shrink, year in itertools.product(
+                 config.GRAPH_MATRICES, config.WINDOW_WEIGHTINGS, config.SHRINKAGE_OPTIONS, formation_years)
+             if not (shrink and matrix in config.SEMICORRELATION_MATRICES)]
     return dict(parallel_map(_correlation_task, tasks, returns, processes))
 
 
 def _correlation_task(key, returns):
     matrix, weighting, shrink, year = key
-    return key, correlation_for_year(returns, year, weighting, shrink, covariance=matrix == "covariance")
+    return key, correlation_for_year(returns, year, weighting, shrink, matrix)
 
 
 # ------------------------------------- step 2: one graph configuration
@@ -231,14 +246,17 @@ def centrality_scores(graph_config: GraphConfig, data: SearchData) -> tuple[dict
 
 
 def build_graph(graph_config: GraphConfig, data: SearchData, year: int) -> Graph:
-    """The graph of one formation year under this graph configuration."""
+    """
+    The graph of one formation year under this graph configuration. Graphs of
+    other matrices than the correlation get as many edges as the correlation graph.
+    """
     C = data.C[("correlation", graph_config.weighting, graph_config.shrink, year)]
-    if graph_config.matrix == "covariance":
-        M = data.C[("covariance", graph_config.weighting, graph_config.shrink, year)]
+    if graph_config.matrix == "correlation":
+        A = adjacency_matrix(C, graph_config.threshold, graph_config.graph_type)
+    else:
+        M = data.C[(graph_config.matrix, graph_config.weighting, graph_config.shrink, year)]
         A = adjacency_matrix(M, matched_threshold(M, C, graph_config.threshold, graph_config.graph_type),
                              graph_config.graph_type)
-    else:
-        A = adjacency_matrix(C, graph_config.threshold, graph_config.graph_type)
     return Graph(A, graph_config.graph_type.weighted)
 
 

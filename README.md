@@ -23,7 +23,7 @@ python3 -m venv --without-pip .venv          # the system has no python3-venv
 .venv/bin/python get-pip.py                  # from https://bootstrap.pypa.io/get-pip.py
 .venv/bin/pip install -r requirements.txt
 
-.venv/bin/python main.py                     # grid search on the training years (~80 min, 10 workers)
+.venv/bin/python main.py                     # grid search on the training years (~100 min, 10 workers)
 .venv/bin/python -m pytest                   # tests (~1 s)
 ```
 
@@ -41,7 +41,7 @@ The pipeline runs top to bottom in this order:
 | 0 | [thesis/data.py](thesis/data.py) | Rebuilds `train.csv` / `test.csv` from the raw Datastream downloads (`build_train_test`) | — |
 | 1 | [thesis/data.py](thesis/data.py) | Loads prices, removes 200 unusable series (duplicates, cash, broken or stale data) | — |
 | 2 | [thesis/correlation.py](thesis/correlation.py) | One correlation matrix per year from all 125-day rolling windows in the year; optional Ledoit–Wolf shrinkage | 3.1 |
-| 3 | [thesis/graph.py](thesis/graph.py) | Correlation (or covariance) matrix → adjacency matrix (8 graph types, threshold θ) | 3.2–3.3 |
+| 3 | [thesis/graph.py](thesis/graph.py) | Correlation (or covariance, semicorrelation) matrix → adjacency matrix (8 graph types, threshold θ) | 3.2–3.3 |
 | 4 | [thesis/centrality.py](thesis/centrality.py) | Degree, Katz, Katz-min, exponential, their subgraph versions, NBTW (resolvent and exponential), betweenness; weights of the m most central or peripheral bonds | 2.1, 3.4 |
 | 5 | [thesis/evaluate.py](thesis/evaluate.py) | Holds the chosen bonds for a year, produces daily portfolio returns | 2.2, 4 |
 | | [thesis/metrics.py](thesis/metrics.py) | Sharpe, Sortino, drawdown, VaR, … — one function per metric | 2.3 |
@@ -99,7 +99,7 @@ Constant and duplicate series were *not* removed at this stage; step 1
 
 | Setting | Values |
 |---|---|
-| Matrix | correlation (paper), covariance divided by the largest variance |
+| Matrix | correlation (paper), covariance divided by the largest variance, downside and upside semicorrelation (unshrunk, positive sign only) |
 | Window weighting | uniform, paper (older windows weigh more, as printed), recent |
 | Shrinkage | no, yes |
 | Graph type | sign (positive / absolute / damped) × loops × weighted = 12; damped only for θ ≤ 0.3 |
@@ -108,7 +108,7 @@ Constant and duplicate series were *not* removed at this stage; step 1
 | Selection | central, peripheral |
 | Portfolio size m | 10, 15, 20, 25, 30, 40, 50, 75, 100 |
 
-In total 1,430,784 graph strategies, plus 234 from the simple rules,
+In total 1,728,864 graph strategies, plus 234 from the simple rules,
 evaluated walk-forward: the correlations of year *y* choose the bonds held
 in year *y + 1*, with equal weights.
 
@@ -154,6 +154,15 @@ in year *y + 1*, with equal weights.
   fixed θ ≥ 0.1 leaves the graph almost empty. A covariance graph therefore
   keeps as many edges as the correlation graph at the same θ, the strongest
   ones, so both are compared at equal density.
+- **Semicorrelation graphs** (supervisor's suggestion): correlation and
+  covariance treat falling together and rising together the same. The
+  downside semicorrelation counts only days on which both bonds are below
+  their mean (Bollerslev, Li, Patton & Quaedvlieg 2020), so peripheral bonds
+  in its graph are those that do not fall with the others; the upside
+  version is the control group. Semicorrelations are never negative and
+  about 0.3 even for unrelated bonds, so these graphs also keep as many
+  edges as the correlation graph, and only the "positive" sign and no
+  shrinkage are tried.
 - **Simple rules without a graph** (lowest average correlation, lowest
   contribution to equal-weight variance, lowest volatility) as a baseline.
 - **Window weighting** is a parameter, because the printed formula gives older

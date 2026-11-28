@@ -24,3 +24,4 @@ __pycache__/
 # Results and logs (regenerate with main.py)
 *.parquet
 *.log
+dataset/download_list/*.txt

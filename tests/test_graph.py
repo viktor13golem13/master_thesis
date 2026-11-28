@@ -64,3 +64,9 @@ def test_matched_threshold_gives_the_same_number_of_edges(sign, threshold):
     A = adjacency_matrix(M, matched_threshold(M, C, threshold, graph_type), graph_type)
     assert (A > 0).sum() == n_edges
     assert (A >= 0).all()
+
+
+def test_semicorrelation_graphs_only_unshrunk_and_positive():
+    semi = [g for g in all_graph_configs() if g.matrix in config.SEMICORRELATION_MATRICES]
+    assert semi and all(not g.shrink and g.graph_type.sign == "positive" for g in semi)
+    assert len(semi) == len(config.SEMICORRELATION_MATRICES) * len(config.WINDOW_WEIGHTINGS) * 4 * len(config.THRESHOLDS)

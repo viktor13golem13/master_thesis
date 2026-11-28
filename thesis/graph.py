@@ -69,9 +69,11 @@ def matched_threshold(M: np.ndarray, C: np.ndarray, threshold: float, graph_type
     The threshold that gives the graph of M as many edges as the graph of C
     has at `threshold` (loops not counted): the strongest entries of M are kept.
 
-    Used for the covariance graph. Covariances are much smaller than
-    correlations, so at the same θ the covariance graph would be almost empty;
-    matching the number of edges compares the two graphs at equal density.
+    Used for the covariance and semicorrelation graphs. Covariances are much
+    smaller than correlations, so at the same θ the covariance graph would be
+    almost empty; semicorrelations are about 0.3 even for unrelated bonds, so
+    that graph would be almost complete. Matching the number of edges
+    compares the graphs at equal density.
     Never below 0, so the graph never gets negative weights.
     """
     pairs = np.triu_indices_from(C, k=1)
