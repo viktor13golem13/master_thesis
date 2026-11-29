@@ -18,6 +18,15 @@ CLEANING_REPORT_PATH = "dataset/cleaning_report.csv"
 TRAIN_RESULTS_PATH = "results_train.parquet"
 STRATEGY_RETURNS_PATH = "strategy_returns_train.npy"   # daily returns of each distinct strategy portfolio
 
+# S&P 500 stocks, the paper's own data, as a check of the replication (main_sp500.py)
+SP500_PRICES_PATH = "dataset/sp500/prices.csv"     # written by download_sp500.py
+SP500_MEMBERS_PATH = "dataset/sp500/members.csv"   # index members on the day of the download
+SP500_INDEX = "^GSPC"                              # the S&P 500 index (prices, without dividends), the paper's benchmark
+SP500_TBILL = "^IRX"                               # 13-week T-bill yield in percent, the risk-free rate
+SP500_YEARS = (2000, 2017)       # the paper: 1990-2017, but only half of today's members existed in 1990
+SP500_RESULTS_PATH = "results_sp500.parquet"
+SP500_STRATEGY_RETURNS_PATH = "strategy_returns_sp500.npy"
+
 # ------------------------------------------------ 0. building train and test
 # Datastream exports that share the same dates, in the order they are joined.
 DATASTREAM_EXPORTS = [

@@ -8,6 +8,9 @@ test: 2024-2025).
 Step 1 removes series that are unusable for the analysis. Each rule lists
 the series it removes; together they define the investable universe, which
 is the same for train and test.
+
+load_sp500 loads the S&P 500 stocks used to compare with the paper on its
+own kind of data (main_sp500.py).
 """
 import re
 from dataclasses import dataclass
@@ -162,6 +165,34 @@ CLEANING_RULES = {
     "glitch": glitch_series,
     "stale": stale_series,
 }
+
+
+def load_sp500(verbose: bool = True) -> Dataset:
+    """
+    S&P 500 stocks for main_sp500.py (downloaded by download_sp500.py), all in train.
+
+    Only stocks with a price on every day of config.SP500_YEARS are kept,
+    with no other cleaning. They are today's index members, so firms that
+    left the index are missing (survivorship bias). Prices are put on every
+    weekday, holidays repeating the previous price, as in the bond files,
+    so a year has 261 days here too.
+    """
+    prices = pd.read_csv(config.SP500_PRICES_PATH, index_col="Date", parse_dates=True)
+    first, last = config.SP500_YEARS
+    weekdays = pd.bdate_range(f"{first}-01-01", f"{last}-12-31")
+    prices = prices.reindex(prices.index.union(weekdays)).ffill().reindex(weekdays)
+    prices.index.name = "Date"
+
+    stocks = prices.columns.drop([config.SP500_INDEX, config.SP500_TBILL])
+    keep = [s for s in stocks if prices[s].notna().all()]
+    report = pd.DataFrame({"series": [s for s in stocks if s not in keep], "reason": "incomplete"})
+    if verbose:
+        print(f"Stocks: {len(stocks)} downloaded -> {len(keep)} with data on every day of {first}-{last}")
+
+    # The T-bill yield of day t-1, in percent per year, earned over day t, as a price level
+    daily_rate = prices[config.SP500_TBILL].shift(1).fillna(0) / 100 / 261
+    risk_free = (1 + daily_rate).cumprod()
+    return Dataset(prices[keep], prices[keep].iloc[:0], risk_free, prices[config.SP500_INDEX], report)
 
 
 def load_benchmark(dates: pd.DatetimeIndex) -> pd.Series:

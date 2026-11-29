@@ -7,3 +7,5 @@ igraph>=0.11
 pyarrow>=14
 pytest>=8
 gurobipy>=12
+yfinance>=0.2.50     # download_sp500.py only
+lxml>=5              # download_sp500.py only (reads the member list)

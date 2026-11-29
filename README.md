@@ -23,12 +23,12 @@ python3 -m venv --without-pip .venv          # the system has no python3-venv
 .venv/bin/python get-pip.py                  # from https://bootstrap.pypa.io/get-pip.py
 .venv/bin/pip install -r requirements.txt
 
-.venv/bin/python main.py                     # grid search on the training years (~100 min, 10 workers)
+.venv/bin/python main.py                     # grid search on the training years (~6 h, 10 workers)
 .venv/bin/python -m pytest                   # tests (~1 s)
 ```
 
 `main.py` writes `results_train.parquet` (one row per strategy, with every
-metric), `strategy_returns_train.npy` (daily returns of each of the ~156,000
+metric), `strategy_returns_train.npy` (daily returns of each of the ~264,000
 distinct portfolios; the `series` column of a row points to its column) and
 `dataset/cleaning_report.csv` (removed series and why).
 
@@ -71,6 +71,8 @@ Supporting files:
   mixed-integer optimisation with Gurobi. Run `.venv/bin/python miqp_baseline.py`; it needs a
   Gurobi licence (students get a free named-user academic licence at gurobi.com,
   activated with `grbgetkey` from the university network or VPN).
+- [download_sp500.py](download_sp500.py) and [main_sp500.py](main_sp500.py) — the paper's own kind of
+  data, S&P 500 stocks, as a check of the replication (see below).
 - [tests/](tests/) — checks the code against the paper (e.g. its toy example in
   Figure 2) and against brute-force computations.
 
@@ -108,9 +110,33 @@ Constant and duplicate series were *not* removed at this stage; step 1
 | Selection | central, peripheral |
 | Portfolio size m | 10, 15, 20, 25, 30, 40, 50, 75, 100 |
 
-In total 1,728,864 graph strategies, plus 234 from the simple rules,
+In total 1,854,144 graph strategies, plus 234 from the simple rules,
 evaluated walk-forward: the correlations of year *y* choose the bonds held
 in year *y + 1*, with equal weights.
+
+## Check on the paper's own data: S&P 500 stocks
+
+`main_sp500.py` runs the paper's graph settings (correlation, printed window
+weighting, with and without shrinkage, the 8 graph types, every θ) on S&P 500
+stocks, walking forward from 2000 to 2017, with no held-out test set, as in the paper.
+Download the data first:
+
+```bash
+.venv/bin/python download_sp500.py     # free sources: Wikipedia (members), Yahoo Finance (prices)
+.venv/bin/python main_sp500.py         # ~12 min, 10 workers
+```
+
+- **Stocks**: today's index members (on the day of the download) with a price on every
+  day of 2000–2017: 343 stocks. No other cleaning. Prices are adjusted for splits and
+  dividends, so returns are total returns.
+- **Survivorship bias**: firms that left the index are missing, which inflates returns
+  (equal weight earns 16% a year in 2001–2017, the index 6% without dividends). The
+  comparison of central and peripheral portfolios, drawn from the same stocks, is affected less.
+- **2000–2017 instead of the paper's 1990–2017**: only 237 of today's members have data
+  back to 1990, 343 back to 2000; later starts add fewer stocks per year.
+- **Benchmark**: the S&P 500 index (a price index, without dividends); risk-free rate:
+  the 13-week T-bill yield. Prices are put on every weekday (holidays repeat the previous
+  price), as in the bond files, so a year has 261 days for both datasets.
 
 ## Differences from the paper
 
