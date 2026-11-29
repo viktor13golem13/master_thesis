@@ -5,8 +5,8 @@ Every centrality has the same form:
 
     centrality(graph, parameter) -> scores, one per node (higher = more central)
 
-or None if the measure is not available for that kind of graph (the NBTW
-exponential measures exist only for unweighted graphs).
+or None if the measure is skipped for that kind of graph (the NBTW
+exponential subgraph centrality on weighted graphs, too slow for the grid).
 
 The parameter is a fraction of the measure's largest allowed parameter
 (α / α_max), as the paper reports it, or None for parameter-free measures.
@@ -22,6 +22,8 @@ longer walks counting less:
 import numpy as np
 import igraph as ig
 from scipy.linalg import cho_factor, cho_solve, expm
+from scipy.sparse import csr_matrix
+from scipy.sparse.linalg import LinearOperator, expm_multiply
 
 from thesis.graph import Graph
 
@@ -157,35 +159,62 @@ def nbtw_matrix(A: np.ndarray, alpha: float) -> np.ndarray:
 NBTW_EXPONENTIAL_STEP = 0.1
 
 
-def nbtw_exponential(graph: Graph, beta: float) -> np.ndarray | None:
+def nbtw_exponential(graph: Graph, beta: float) -> np.ndarray:
     """
     NBTW exponential centrality Σ_k β^k p_k(A) / k! · 1 (Sec. 2.1.8).
 
-    Unweighted graphs only: returns None for weighted graphs. For those no
-    formula on the n x n node level exists (Arrigo, Higham, Noferini &
-    Wood 2024, Sec. 4); their edge-level formula (Thm 4.6) needs an m x m
-    matrix, m up to ~550,000 directed edges here, which is not feasible.
+    Unweighted graphs use the n-level formula (_nbtw_exponential_by_beta),
+    weighted graphs the edge-level one (_weighted_nbtw_exponential_by_beta).
     """
-    F = _nbtw_exponential_matrix(graph, beta)
-    return None if F is None else F.sum(axis=1)
+    if graph.weighted:
+        by_beta = graph.cached("weighted_nbtw_exponential",
+                               lambda: _weighted_nbtw_exponential_by_beta(graph.A, graph.spectral_radius))
+        return by_beta[_beta_index(beta)]
+    return _nbtw_exponential_matrix(graph, beta).sum(axis=1)
 
 
 def nbtw_exponential_subgraph(graph: Graph, beta: float) -> np.ndarray | None:
-    """NBTW exponential subgraph centrality diag Σ_k β^k p_k(A) / k! (Sec. 2.1.9); unweighted graphs only."""
-    F = _nbtw_exponential_matrix(graph, beta)
-    return None if F is None else np.diag(F).copy()
+    """
+    NBTW exponential subgraph centrality diag Σ_k β^k p_k(A) / k! (Sec. 2.1.9).
 
-
-def _nbtw_exponential_matrix(graph: Graph, beta: float) -> np.ndarray | None:
-    """e^{-βc} F(β) from _nbtw_exponential_by_beta, or None for weighted graphs."""
+    Returns None for weighted graphs, so the grid search skips them: the
+    exact weighted version (weighted_nbtw_exponential_subgraph) costs about
+    n times as much as nbtw_exponential, over 1000 hours for the grid.
+    """
     if graph.weighted:
         return None
+    return np.diag(_nbtw_exponential_matrix(graph, beta)).copy()
+
+
+def weighted_nbtw_exponential_subgraph(graph: Graph, beta: float) -> np.ndarray:
+    """
+    diag Σ_k β^k p_k(A) / k! on a weighted graph, divided by e^{βc} like
+    the other NBTW exponentials. Exact but slow (about 10 minutes for one
+    sparse graph of 745 bonds), so not part of the grid search.
+    """
+    n = graph.A.shape[0]
+    diagonal = np.empty(n)
+    for first in range(0, n, 64):           # 64 nodes at a time, to limit memory
+        nodes = np.arange(first, min(first + 64, n))
+        F_columns = _weighted_nbtw_exponential_times(graph.A, graph.spectral_radius,
+                                                     np.eye(n)[:, nodes], [beta])[0]
+        diagonal[nodes] = F_columns[nodes, np.arange(len(nodes))]
+    return diagonal
+
+
+def _beta_index(beta: float) -> int:
+    """k such that β = k·step."""
     k = int(round(beta / NBTW_EXPONENTIAL_STEP))
     if not np.isclose(k * NBTW_EXPONENTIAL_STEP, beta):
         raise ValueError(f"beta={beta} is not a multiple of {NBTW_EXPONENTIAL_STEP}")
+    return k
+
+
+def _nbtw_exponential_matrix(graph: Graph, beta: float) -> np.ndarray:
+    """e^{-βc} F(β) from _nbtw_exponential_by_beta (unweighted graphs)."""
     by_beta = graph.cached("nbtw_exponential",
                            lambda: _nbtw_exponential_by_beta(graph.A, graph.spectral_radius))
-    return by_beta[k]
+    return by_beta[_beta_index(beta)]
 
 
 def _nbtw_exponential_by_beta(A: np.ndarray, rho: float) -> dict[int, np.ndarray]:
@@ -233,6 +262,74 @@ def _nbtw_exponential_by_beta(A: np.ndarray, rho: float) -> dict[int, np.ndarray
             T = E1 @ T + T1 * e1 ** (k - 1)
         result[k] = np.exp(-k * h * c) * I + h * T[:n]      # = e^{-βc} F(β)
     return result
+
+
+def _weighted_nbtw_exponential_by_beta(A: np.ndarray, rho: float) -> dict[int, np.ndarray]:
+    """e^{-βc} F(β)·1 for β = k·step, k = 1, ..., 10, on any graph (see _weighted_nbtw_exponential_times)."""
+    n_steps = int(round(1.0 / NBTW_EXPONENTIAL_STEP))
+    betas = NBTW_EXPONENTIAL_STEP * np.arange(1, n_steps + 1)
+    F_ones = _weighted_nbtw_exponential_times(A, rho, np.ones((A.shape[0], 1)), betas)
+    return {k: F_ones[k - 1][:, 0] for k in range(1, n_steps + 1)}
+
+
+def _weighted_nbtw_exponential_times(A: np.ndarray, rho: float, Z: np.ndarray, betas) -> list[np.ndarray]:
+    """
+    e^{-βc} F(β) Z for each β in betas (evenly spaced), with F(β) = Σ_k β^k p_k(A) / k!,
+    c = max(ρ(A), 1) and Z an n x k block, without forming any n x n or m x m matrix.
+
+    Edge-level formula of Arrigo, Higham, Noferini & Wood (2024, Thm 4.6),
+    in a rescaled form. The m directed edges e = (i -> j), A_ij ≠ 0, carry
+    one number each; one nonbacktracking step is the edge matrix
+
+        (B x)_(j -> l) = A_jl (Σ_{i -> j} x_(i -> j) - x_(l -> j)),
+
+    which costs O(m): sum the edges into j, then remove the reverse edge.
+    With (W Z)_(i -> j) = A_ij Z_i (a first step) and "into" summing the
+    edges into each node, p_k(A) Z = into B^{k-1} W Z for k ≥ 1, so
+
+        F(β) Z = Z + into · β ψ₁(βB) W Z,        ψ₁(z) = (e^z - 1)/z.
+
+    β ψ₁(βB) W Z comes from one exponential applied to a block of vectors
+    (as in _nbtw_exponential_by_beta), here by scipy's expm_multiply
+    (Al-Mohy & Higham 2011), which needs only products with
+
+        K = [B - cI  W; 0  -cI]:   exp(βK) [0; Z] = [e^{-βc} β ψ₁(βB) W Z; e^{-βc} Z].
+
+    Its cost is O(m) per product times about β‖B‖ ≤ β·(largest degree) products.
+    """
+    n, k = Z.shape
+    src, dst = np.nonzero(A)                                  # edges i -> j, in row order
+    w = A[src, dst]
+    m = len(w)
+    c = max(rho, 1.0)
+    if m == 0:
+        return [np.exp(-beta * c) * Z for beta in betas]
+    reverse = np.searchsorted(src * n + dst, dst * n + src)   # position of j -> i
+    into = csr_matrix((np.ones(m), (dst, np.arange(m))), shape=(n, m))
+    out_of = csr_matrix((np.ones(m), (src, np.arange(m))), shape=(n, m))
+
+    def K_times(v):
+        v = v.reshape(m + n, -1)
+        X, T = v[:m], v[m:]
+        top = w[:, None] * ((into @ X)[src] - X[reverse] + T[src]) - c * X
+        return np.vstack([top, -c * T])
+
+    def K_transposed_times(v):                                # expm_multiply's norm estimate needs it
+        v = v.reshape(m + n, -1)
+        X, T = v[:m], v[m:]
+        wX = w[:, None] * X
+        top = (out_of @ wX)[dst] - wX[reverse] - c * X
+        return np.vstack([top, out_of @ wX - c * T])
+
+    K = LinearOperator((m + n, m + n), matvec=K_times, rmatvec=K_transposed_times,
+                       matmat=K_times, rmatmat=K_transposed_times, dtype=float)
+    start = np.vstack([np.zeros((m, k)), Z])
+    if len(betas) == 1:
+        ends = [expm_multiply(betas[0] * K, start, traceA=-betas[0] * c * (m + n))]
+    else:
+        ends = expm_multiply(K, start, start=betas[0], stop=betas[-1], num=len(betas),
+                             endpoint=True, traceA=-c * (m + n))
+    return [np.exp(-beta * c) * Z + into @ end[:m] for beta, end in zip(betas, ends)]
 
 
 # ------------------------------------------------- from scores to a portfolio

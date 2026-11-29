@@ -7,6 +7,7 @@ from scipy.linalg import expm
 from thesis.centrality import (
     degree, exponential, exponential_subgraph, katz, katz_min, katz_subgraph,
     nbtw, nbtw_exponential, nbtw_exponential_subgraph, nbtw_matrix, rank_by_centrality, select_weights,
+    weighted_nbtw_exponential_subgraph,
 )
 from thesis.graph import Graph
 
@@ -138,10 +139,29 @@ def test_nbtw_exponential_matches_brute_force_walk_count(loops):
         assert np.allclose(nbtw_exponential_subgraph(graph, beta), np.diag(F))
 
 
-def test_nbtw_exponential_is_skipped_on_weighted_graphs():
+@pytest.mark.parametrize("loops", [False, True])
+def test_weighted_nbtw_exponential_matches_brute_force_walk_count(loops):
+    A = random_weighted_graph(8, seed=13, loops=loops, density=0.5)
+    A[7, :] = A[:, 7] = 0
+    A[7, 0] = A[0, 7] = 0.4                                  # node 7 is a leaf
+    graph = Graph(A, weighted=True)
+    c = max(graph.spectral_radius, 1.0)
+    p = nonbacktracking_walks_by_length(A, 60)
+    for beta in (0.3, 1.0):
+        F = sum(beta ** k * p[k] / math.factorial(k) for k in range(61)) * np.exp(-beta * c)
+        assert np.allclose(nbtw_exponential(graph, beta), F.sum(axis=1))
+        assert np.allclose(weighted_nbtw_exponential_subgraph(graph, beta), np.diag(F))
+
+
+def test_nbtw_exponential_subgraph_is_skipped_on_weighted_graphs():
     graph = Graph(random_weighted_graph(6, seed=12), weighted=True)
-    assert nbtw_exponential(graph, 0.5) is None
     assert nbtw_exponential_subgraph(graph, 0.5) is None
+
+
+def test_weighted_nbtw_exponential_does_not_overflow_on_dense_graphs():
+    A = 13.0 * (np.ones((60, 60)) - np.eye(60))             # ρ = 767: e^767 overflows a float
+    scores = nbtw_exponential(Graph(A, weighted=True), 1.0)
+    assert np.all(np.isfinite(scores)) and np.all(scores > 0)
 
 
 def test_nbtw_exponential_does_not_overflow_on_dense_graphs():

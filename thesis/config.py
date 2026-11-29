@@ -94,8 +94,8 @@ EXPONENTIAL_BETAS = tuple(k / 10 for k in range(1, 11))   # β in e^{βA}, maxim
 # Every (centrality function, parameter) pair tried on each graph.
 # The order matters only for reproducibility: ties between bonds are broken
 # with random numbers drawn in this order, so new measures go at the end.
-# The NBTW exponential measures exist only for unweighted graphs; on
-# weighted graphs they are skipped.
+# The NBTW exponential subgraph centrality is skipped on weighted graphs
+# (see centrality.nbtw_exponential_subgraph).
 CENTRALITIES = [
     (degree, None),
     *[(measure, f) for f in KATZ_FRACTIONS for measure in (katz, katz_subgraph)],

@@ -104,7 +104,7 @@ Constant and duplicate series were *not* removed at this stage; step 1
 | Shrinkage | no, yes |
 | Graph type | sign (positive / absolute / damped) × loops × weighted = 12; damped only for θ ≤ 0.3 |
 | Threshold θ | 0.0, 0.1, …, 0.9 |
-| Centrality | 59 variants (measure × parameter), plus 20 NBTW exponential variants on unweighted graphs |
+| Centrality | 69 variants (measure × parameter), plus 10 NBTW exponential subgraph variants on unweighted graphs |
 | Selection | central, peripheral |
 | Portfolio size m | 10, 15, 20, 25, 30, 40, 50, 75, 100 |
 
@@ -168,11 +168,15 @@ in year *y + 1*, with equal weights.
 - **Window weighting** is a parameter, because the printed formula gives older
   windows more weight, the opposite of Pozzi et al. (2013).
 - **Portfolio sizes**: 9 values of *m* from 10 (the paper's only value) to 100.
-- **NBTW exponential centralities only on unweighted graphs.** For weighted
-  graphs the only known formula (Arrigo, Higham, Noferini & Wood 2024,
-  Thm 4.6) works on an m × m edge matrix, with m up to ~550,000 directed
-  edges here, which is not feasible. Unweighted graphs use the 2n × 2n
-  formula of Arrigo, Grindrod, Higham & Noferini (2018, Thm 2.1).
+- **NBTW exponential centralities.** Unweighted graphs use the 2n × 2n
+  formula of Arrigo, Grindrod, Higham & Noferini (2018, Thm 2.1). Weighted
+  graphs use the edge-level formula of Arrigo, Higham, Noferini & Wood
+  (2024, Thm 4.6): an m × m edge matrix, m up to ~550,000 directed edges
+  here, which is never formed; only its products with vectors are needed
+  (`expm_multiply`), up to ~30 s per graph. The weighted *subgraph* version
+  needs one such computation per bond (~10 minutes per sparse graph, over
+  1000 hours for the grid), so it is implemented
+  (`weighted_nbtw_exponential_subgraph`) but not part of the grid.
 - **NBTW's α** is a fraction of 1/ρ(A), as for Katz, instead of a fraction of the NBTW
   convergence radius μ (which needs a numerical search); every such α is valid because μ > 1/ρ(A).
 - **Benchmark**: the Vanguard Total Bond Market ETF instead of the S&P 500
