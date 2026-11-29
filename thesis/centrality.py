@@ -272,64 +272,83 @@ def _weighted_nbtw_exponential_by_beta(A: np.ndarray, rho: float) -> dict[int, n
     return {k: F_ones[k - 1][:, 0] for k in range(1, n_steps + 1)}
 
 
-def _weighted_nbtw_exponential_times(A: np.ndarray, rho: float, Z: np.ndarray, betas) -> list[np.ndarray]:
+def _weighted_nbtw_exponential_times(A: np.ndarray, rho: float, X: np.ndarray, betas) -> list[np.ndarray]:
     """
-    e^{-βc} F(β) Z for each β in betas (evenly spaced), with F(β) = Σ_k β^k p_k(A) / k!,
-    c = max(ρ(A), 1) and Z an n x k block, without forming any n x n or m x m matrix.
+    e^{-βc} F(β) X for each β in betas (evenly spaced), with F(β) = Σ_k β^k p_k(A) / k!,
+    c = max(ρ(A), 1) and X an n x k block, without forming any n x n or m x m matrix.
 
-    Edge-level formula of Arrigo, Higham, Noferini & Wood (2024, Thm 4.6),
-    in a rescaled form. The m directed edges e = (i -> j), A_ij ≠ 0, carry
-    one number each; one nonbacktracking step is the edge matrix
+    Arrigo, Higham, Noferini & Wood (2024, Thm 4.6) with f = exp, so ∂f = ψ₁:
 
-        (B x)_(j -> l) = A_jl (Σ_{i -> j} x_(i -> j) - x_(l -> j)),
+        F(β) = I + β Lᵀ √Z ψ₁(βV) √Z R,        ψ₁(z) = (e^z - 1)/z,
 
-    which costs O(m): sum the edges into j, then remove the reverse edge.
-    With (W Z)_(i -> j) = A_ij Z_i (a first step) and "into" summing the
-    edges into each node, p_k(A) Z = into B^{k-1} W Z for k ≥ 1, so
-
-        F(β) Z = Z + into · β ψ₁(βB) W Z,        ψ₁(z) = (e^z - 1)/z.
-
-    β ψ₁(βB) W Z comes from one exponential applied to a block of vectors
-    (as in _nbtw_exponential_by_beta), here by scipy's expm_multiply
-    (Al-Mohy & Higham 2011), which needs only products with
-
-        K = [B - cI  W; 0  -cI]:   exp(βK) [0; Z] = [e^{-βc} β ψ₁(βB) W Z; e^{-βc} Z].
-
-    Its cost is O(m) per product times about β‖B‖ ≤ β·(largest degree) products.
+    on the m directed edges e = (i -> j) with A_ij ≠ 0:
+        L, R   m x n,  L_ei = 1 if e starts at i,  R_ej = 1 if e ends at j
+        Z      m x m,  diagonal, Z_ee = A_ij, the weight of e
+        V      m x m,  V_ef = √(Z_ee Z_ff) if f follows e without going back
+               (e = i -> j, f = j -> l, l ≠ i); only products V y are computed.
+    Read from right to left, every step costs O(m) except ψ₁ (see _psi1_times).
     """
-    n, k = Z.shape
-    src, dst = np.nonzero(A)                                  # edges i -> j, in row order
-    w = A[src, dst]
-    m = len(w)
+    n = A.shape[0]
+    src, dst = np.nonzero(A)                                  # edge e = src[e] -> dst[e], in row order
+    m = len(src)
     c = max(rho, 1.0)
     if m == 0:
-        return [np.exp(-beta * c) * Z for beta in betas]
-    reverse = np.searchsorted(src * n + dst, dst * n + src)   # position of j -> i
-    into = csr_matrix((np.ones(m), (dst, np.arange(m))), shape=(n, m))
-    out_of = csr_matrix((np.ones(m), (src, np.arange(m))), shape=(n, m))
+        return [np.exp(-beta * c) * X for beta in betas]
+    sqrt_z = np.sqrt(A[src, dst])[:, None]                    # diagonal of √Z
+    reverse = np.searchsorted(src * n + dst, dst * n + src)   # the edge j -> i of each edge i -> j
+    Lt = csr_matrix((np.ones(m), (src, np.arange(m))), shape=(n, m))     # Lᵀ: sums edges per start node
+    Rt = csr_matrix((np.ones(m), (dst, np.arange(m))), shape=(n, m))     # Rᵀ: sums edges per end node
+
+    def V_times(y):
+        # (V y)_(i->j) = √Z_(i->j) (Σ_{f starts at j} √Z_f y_f - √Z_(j->i) y_(j->i)): going back is left out
+        s = sqrt_z * y
+        return sqrt_z * ((Lt @ s)[dst] - s[reverse])
+
+    def V_transposed_times(y):
+        # (Vᵀ y)_(j->l) = √Z_(j->l) (Σ_{e ends at j} √Z_e y_e - √Z_(l->j) y_(l->j))
+        s = sqrt_z * y
+        return sqrt_z * ((Rt @ s)[src] - s[reverse])
+
+    y1 = X[dst]                                               # R X
+    y2 = sqrt_z * y1                                          # √Z R X
+    F_times_X = []
+    for beta, y3 in zip(betas, _psi1_times(V_times, V_transposed_times, y2, betas, c)):
+        y4 = Lt @ (sqrt_z * y3)                               # Lᵀ √Z y3
+        F_times_X.append(np.exp(-beta * c) * X + y4)          # e^{-βc} (I + β Lᵀ √Z ψ₁(βV) √Z R) X
+    return F_times_X
+
+
+def _psi1_times(V_times, V_transposed_times, y: np.ndarray, betas, c: float) -> list[np.ndarray]:
+    """
+    e^{-βc} β ψ₁(βV) y for each β in betas (evenly spaced), for an m x k block y,
+    using only products with V, by scipy's expm_multiply (Al-Mohy & Higham 2011) on
+
+        K = [V - cI  y; 0  -cI]  ((m + k) x (m + k)):   exp(βK) [0; I] = [e^{-βc} β ψ₁(βV) y; e^{-βc} I].
+
+    The shift by -c divides everything by e^{βc}, so nothing overflows. The
+    cost is O(m) per product times about β‖V‖ ≤ β·(largest degree) products.
+    """
+    m, k = y.shape
 
     def K_times(v):
-        v = v.reshape(m + n, -1)
-        X, T = v[:m], v[m:]
-        top = w[:, None] * ((into @ X)[src] - X[reverse] + T[src]) - c * X
-        return np.vstack([top, -c * T])
+        v = v.reshape(m + k, -1)
+        top, bottom = v[:m], v[m:]
+        return np.vstack([V_times(top) - c * top + y @ bottom, -c * bottom])
 
     def K_transposed_times(v):                                # expm_multiply's norm estimate needs it
-        v = v.reshape(m + n, -1)
-        X, T = v[:m], v[m:]
-        wX = w[:, None] * X
-        top = (out_of @ wX)[dst] - wX[reverse] - c * X
-        return np.vstack([top, out_of @ wX - c * T])
+        v = v.reshape(m + k, -1)
+        top, bottom = v[:m], v[m:]
+        return np.vstack([V_transposed_times(top) - c * top, y.T @ top - c * bottom])
 
-    K = LinearOperator((m + n, m + n), matvec=K_times, rmatvec=K_transposed_times,
+    K = LinearOperator((m + k, m + k), matvec=K_times, rmatvec=K_transposed_times,
                        matmat=K_times, rmatmat=K_transposed_times, dtype=float)
-    start = np.vstack([np.zeros((m, k)), Z])
+    start = np.vstack([np.zeros((m, k)), np.eye(k)])
     if len(betas) == 1:
-        ends = [expm_multiply(betas[0] * K, start, traceA=-betas[0] * c * (m + n))]
+        ends = [expm_multiply(betas[0] * K, start, traceA=-betas[0] * c * (m + k))]
     else:
         ends = expm_multiply(K, start, start=betas[0], stop=betas[-1], num=len(betas),
-                             endpoint=True, traceA=-c * (m + n))
-    return [np.exp(-beta * c) * Z + into @ end[:m] for beta, end in zip(betas, ends)]
+                             endpoint=True, traceA=-c * (m + k))
+    return [end[:m] for end in ends]
 
 
 # ------------------------------------------------- from scores to a portfolio
