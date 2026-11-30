@@ -316,6 +316,9 @@ def _weighted_nbtw_exponential_times(A: np.ndarray, rho: float, X: np.ndarray, b
     return F_times_X
 
 
+PSI1_TOLERANCE = 1e-6     # relative error allowed in each bond's NBTW exponential score
+
+
 def _psi1_times(V_times, norm_V: float, y: np.ndarray, betas, c: float) -> list[np.ndarray]:
     """
     e^{-βc} β ψ₁(βV) y for each β in betas, for an m x k block y, by summing the series
@@ -326,10 +329,16 @@ def _psi1_times(V_times, norm_V: float, y: np.ndarray, betas, c: float) -> list[
     over j gives all betas; each t_j costs one product with V. V and y are
     never negative, so every term is >= 0 and adding them loses no accuracy.
 
-    Stopping rule: the next term of β is at most r times the last one added,
-    r = β‖V‖₁ / (j+2), and r only falls as j grows, so once r < 1 everything
-    after it adds at most (last term) · r / (1 - r). The sum stops when that
-    is below machine precision times the sum, for every β and column.
+    Stopping rule: the sum stops once everything after t_j is provably below
+    PSI1_TOLERANCE times the sum, for every β and column. Two bounds, either
+    is enough. Both say that the next term of β is at most r times the last
+    one added, with r only falling as j grows, so once r < 1 the rest is at
+    most (last term) · r / (1 - r):
+      - entrywise: V t_j <= λ t_j entry by entry, λ = max_e (V t_j)_e / (t_j)_e,
+        so V^i t_j <= λ^i t_j as V >= 0, and r = βλ / (j+2). This holds for
+        every bond separately and is the one that usually stops the sum.
+      - in 1-norm: r = β‖V‖₁ / (j+2), for the column total. Needed when
+        λ is infinite (an entry of t_j is 0 but not of V t_j, e.g. on a path).
 
     The terms grow to about e^{βρ(V)} before they shrink. That overflows a
     float only when ρ is around 700 or more (the densest graph here has
@@ -337,13 +346,14 @@ def _psi1_times(V_times, norm_V: float, y: np.ndarray, betas, c: float) -> list[
     """
     betas = np.asarray(betas, dtype=float)
     term = y                                                  # t_0 = y / 1!
+    V_term = V_times(term)
     power = betas.copy()                                      # β^{j+1}
     sums = [beta * y for beta in betas]
     sum_norms = np.outer(betas, np.abs(y).sum(axis=0))        # ‖sum‖₁ per β and column
     j = 0
     while True:
         j += 1
-        term = V_times(term) / (j + 1)                        # t_j = V^j y / (j+1)!
+        term = V_term / (j + 1)                               # t_j = V^j y / (j+1)!
         power = power * betas
         for total, p in zip(sums, power):
             total += p * term
@@ -351,9 +361,22 @@ def _psi1_times(V_times, norm_V: float, y: np.ndarray, betas, c: float) -> list[
         if not np.all(np.isfinite(added)):
             raise ValueError("graph too dense for the NBTW exponential series (overflow)")
         sum_norms += added
+        V_term = V_times(term)                                # V t_j: for λ, and for t_{j+1}
+
+        # entrywise bound, every 5th term only (it costs about as much as a
+        # term); the largest β first, as it is the last to converge
+        if j % 5 == 0:
+            with np.errstate(divide="ignore", invalid="ignore"):
+                ratios = np.where(term > 0, V_term / term, np.where(V_term > 0, np.inf, 0.0))
+            r = betas[:, None] * ratios.max(axis=0) / (j + 2)     # per β and column
+            if np.all(r < 1) and all(np.all(power[i] * term * (r[i] / (1 - r[i])) <= PSI1_TOLERANCE * sums[i])
+                                     for i in np.argsort(-betas)):
+                break
+        # 1-norm bound
         r = betas[:, None] * norm_V / (j + 2)
-        if np.all(r < 1) and np.all(added * r / (1 - r) <= np.finfo(float).eps * sum_norms):
-            return [np.exp(-beta * c) * total for beta, total in zip(betas, sums)]
+        if np.all(r < 1) and np.all(added * r / (1 - r) <= PSI1_TOLERANCE * sum_norms):
+            break
+    return [np.exp(-beta * c) * total for beta, total in zip(betas, sums)]
 
 
 # ------------------------------------------------- from scores to a portfolio

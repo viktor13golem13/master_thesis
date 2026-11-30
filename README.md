@@ -199,7 +199,8 @@ Download the data first:
   graphs use the edge-level formula of Arrigo, Higham, Noferini & Wood
   (2024, Thm 4.6): an m × m edge matrix, m up to ~550,000 directed edges
   here, which is never formed; only its products with vectors are needed
-  (its Taylor series, summed directly), up to ~6 s per graph. The weighted
+  (its Taylor series, summed directly until every score is provably within
+  10⁻⁶ relative), up to ~5 s per graph. The weighted
   *subgraph* version needs one such computation per bond (a few minutes per
   sparse graph, several hundred hours for the grid), so it is implemented
   (`weighted_nbtw_exponential_subgraph`) but not part of the grid.
