@@ -318,64 +318,42 @@ def _weighted_nbtw_exponential_times(A: np.ndarray, rho: float, X: np.ndarray, b
 
 def _psi1_times(V_times, norm_V: float, y: np.ndarray, betas, c: float) -> list[np.ndarray]:
     """
-    u(β) = e^{-βc} β ψ₁(βV) y for β = h, 2h, 3h, ... (betas), for an m x k block y,
-    using only products with V.
+    e^{-βc} β ψ₁(βV) y for each β in betas, for an m x k block y, by summing the series
 
-    Write T(β) = β ψ₁(βV) y = Σ_j β^{j+1} V^j y / (j+1)!  (= ∫_0^β e^{sV} y ds).
-    Splitting the integral at δ gives one step of size δ:
+        β ψ₁(βV) y = Σ_j β^{j+1} V^j y / (j+1)!  =  βy + β²Vy/2! + β³V²y/3! + ...
 
-        T(β + δ) = T(δ) + e^{δV} T(β),   so   u(β + δ) = e^{-δc} e^{δV} u(β) + e^{-(β+δ)c} T(δ).
+    The vectors t_j = V^j y / (j+1)! are the same for every β, so one pass
+    over j gives all betas; each t_j costs one product with V. V and y are
+    never negative, so every term is >= 0 and adding them loses no accuracy.
 
-    T(δ) is computed once; every step then needs e^{δV} times one block. Both
-    come from their Taylor series (_taylor_times). The factor e^{-βc} is taken
-    along step by step, so nothing overflows, and δ is small enough
-    (δ‖V‖₁ <= MAX_TAYLOR_STEP) that no single series overflows either.
+    Stopping rule: the next term of β is at most r times the last one added,
+    r = β‖V‖₁ / (j+2), and r only falls as j grows, so once r < 1 everything
+    after it adds at most (last term) · r / (1 - r). The sum stops when that
+    is below machine precision times the sum, for every β and column.
+
+    The terms grow to about e^{βρ(V)} before they shrink. That overflows a
+    float only when ρ is around 700 or more (the densest graph here has
+    ρ(A) = 365); such graphs raise a ValueError.
     """
-    h = betas[0]
-    if not np.allclose(betas, h * np.arange(1, len(betas) + 1)):
-        raise ValueError("betas must be h, 2h, 3h, ...")
-    steps = max(1, int(np.ceil(h * norm_V / MAX_TAYLOR_STEP)))   # steps per h
-    delta = h / steps
-    T_delta = _taylor_times(V_times, norm_V, delta * y, delta, first_divisor=2)
-
-    u = np.exp(-delta * c) * T_delta                              # u(δ)
-    result = []
-    for step in range(1, steps * len(betas) + 1):                 # u = u(step·δ)
-        if step > 1:
-            u = (np.exp(-delta * c) * _taylor_times(V_times, norm_V, u, delta, first_divisor=1)
-                 + np.exp(-step * delta * c) * T_delta)
-        if step % steps == 0:
-            result.append(u)
-    return result
-
-
-MAX_TAYLOR_STEP = 50.0    # largest δ‖V‖₁ in one Taylor series: its terms stay below e^50 times the start
-
-
-def _taylor_times(V_times, norm_V: float, v: np.ndarray, delta: float, first_divisor: int) -> np.ndarray:
-    """
-    Σ_j t_j with t_0 = v and t_j = δ V t_{j-1} / (j - 1 + first_divisor):
-
-        first_divisor = 1:  Σ_j (δV)^j v / j!            = e^{δV} v
-        first_divisor = 2:  Σ_j δ^j V^j v / (j+1)!, v = δy  = δ ψ₁(δV) y
-
-    V, y and the start blocks are never negative, so every term is >= 0 and
-    adding them loses no accuracy. Stopping rule: ‖t_{j+1}‖₁ <= r ‖t_j‖₁ with
-    r = δ‖V‖₁ / (j + first_divisor), and r only falls as j grows, so once r < 1
-    everything after t_j adds at most ‖t_j‖₁ r / (1 - r). The series stops when
-    that is below machine precision times the sum, column by column.
-    """
-    total = v.copy()
-    term = v
+    betas = np.asarray(betas, dtype=float)
+    term = y                                                  # t_0 = y / 1!
+    power = betas.copy()                                      # β^{j+1}
+    sums = [beta * y for beta in betas]
+    sum_norms = np.outer(betas, np.abs(y).sum(axis=0))        # ‖sum‖₁ per β and column
     j = 0
     while True:
         j += 1
-        term = delta * V_times(term) / (j - 1 + first_divisor)
-        total += term
-        r = delta * norm_V / (j + first_divisor)
-        if r < 1 and np.all(np.abs(term).sum(axis=0) * r / (1 - r)
-                            <= np.finfo(float).eps * np.abs(total).sum(axis=0)):
-            return total
+        term = V_times(term) / (j + 1)                        # t_j = V^j y / (j+1)!
+        power = power * betas
+        for total, p in zip(sums, power):
+            total += p * term
+        added = np.outer(power, np.abs(term).sum(axis=0))     # ‖β^{j+1} t_j‖₁ per β and column
+        if not np.all(np.isfinite(added)):
+            raise ValueError("graph too dense for the NBTW exponential series (overflow)")
+        sum_norms += added
+        r = betas[:, None] * norm_V / (j + 2)
+        if np.all(r < 1) and np.all(added * r / (1 - r) <= np.finfo(float).eps * sum_norms):
+            return [np.exp(-beta * c) * total for beta, total in zip(betas, sums)]
 
 
 # ------------------------------------------------- from scores to a portfolio

@@ -158,10 +158,17 @@ def test_nbtw_exponential_subgraph_is_skipped_on_weighted_graphs():
     assert nbtw_exponential_subgraph(graph, 0.5) is None
 
 
-def test_weighted_nbtw_exponential_does_not_overflow_on_dense_graphs():
-    A = 13.0 * (np.ones((60, 60)) - np.eye(60))             # ρ = 767: e^767 overflows a float
+def test_weighted_nbtw_exponential_works_on_dense_graphs():
+    A = 13.0 * (np.ones((30, 30)) - np.eye(30))             # ρ = 377, above the densest real graph (365)
     scores = nbtw_exponential(Graph(A, weighted=True), 1.0)
     assert np.all(np.isfinite(scores)) and np.all(scores > 0)
+
+
+@pytest.mark.filterwarnings("ignore:overflow:RuntimeWarning", "ignore:invalid value:RuntimeWarning")
+def test_weighted_nbtw_exponential_refuses_graphs_too_dense_for_floats():
+    A = 13.0 * (np.ones((60, 60)) - np.eye(60))             # ρ = 767: e^767 overflows a float
+    with pytest.raises(ValueError, match="too dense"):
+        nbtw_exponential(Graph(A, weighted=True), 1.0)
 
 
 def test_nbtw_exponential_does_not_overflow_on_dense_graphs():
