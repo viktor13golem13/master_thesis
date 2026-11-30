@@ -23,7 +23,6 @@ import numpy as np
 import igraph as ig
 from scipy.linalg import cho_factor, cho_solve, expm
 from scipy.sparse import csr_matrix
-from scipy.sparse.linalg import LinearOperator, expm_multiply
 
 from thesis.graph import Graph
 
@@ -189,7 +188,7 @@ def nbtw_exponential_subgraph(graph: Graph, beta: float) -> np.ndarray | None:
 def weighted_nbtw_exponential_subgraph(graph: Graph, beta: float) -> np.ndarray:
     """
     diag Σ_k β^k p_k(A) / k! on a weighted graph, divided by e^{βc} like
-    the other NBTW exponentials. Exact but slow (about 10 minutes for one
+    the other NBTW exponentials. Exact but slow (a few minutes for one
     sparse graph of 745 bonds), so not part of the grid search.
     """
     n = graph.A.shape[0]
@@ -304,51 +303,79 @@ def _weighted_nbtw_exponential_times(A: np.ndarray, rho: float, X: np.ndarray, b
         s = sqrt_z * y
         return sqrt_z * ((Lt @ s)[dst] - s[reverse])
 
-    def V_transposed_times(y):
-        # (Vᵀ y)_(j->l) = √Z_(j->l) (Σ_{e ends at j} √Z_e y_e - √Z_(l->j) y_(l->j))
-        s = sqrt_z * y
-        return sqrt_z * ((Rt @ s)[src] - s[reverse])
+    # ‖V‖₁, the largest column sum of V: column f = j -> l sums √Z_e √Z_f over
+    # the edges e = i -> j that f may follow (all edges ending at j except l -> j)
+    norm_V = float(np.max(sqrt_z * ((Rt @ sqrt_z)[src] - sqrt_z[reverse])))
 
     y1 = X[dst]                                               # R X
     y2 = sqrt_z * y1                                          # √Z R X
     F_times_X = []
-    for beta, y3 in zip(betas, _psi1_times(V_times, V_transposed_times, y2, betas, c)):
+    for beta, y3 in zip(betas, _psi1_times(V_times, norm_V, y2, betas, c)):
         y4 = Lt @ (sqrt_z * y3)                               # Lᵀ √Z y3
         F_times_X.append(np.exp(-beta * c) * X + y4)          # e^{-βc} (I + β Lᵀ √Z ψ₁(βV) √Z R) X
     return F_times_X
 
 
-def _psi1_times(V_times, V_transposed_times, y: np.ndarray, betas, c: float) -> list[np.ndarray]:
+def _psi1_times(V_times, norm_V: float, y: np.ndarray, betas, c: float) -> list[np.ndarray]:
     """
-    e^{-βc} β ψ₁(βV) y for each β in betas (evenly spaced), for an m x k block y,
-    using only products with V, by scipy's expm_multiply (Al-Mohy & Higham 2011) on
+    u(β) = e^{-βc} β ψ₁(βV) y for β = h, 2h, 3h, ... (betas), for an m x k block y,
+    using only products with V.
 
-        K = [V - cI  y; 0  -cI]  ((m + k) x (m + k)):   exp(βK) [0; I] = [e^{-βc} β ψ₁(βV) y; e^{-βc} I].
+    Write T(β) = β ψ₁(βV) y = Σ_j β^{j+1} V^j y / (j+1)!  (= ∫_0^β e^{sV} y ds).
+    Splitting the integral at δ gives one step of size δ:
 
-    The shift by -c divides everything by e^{βc}, so nothing overflows. The
-    cost is O(m) per product times about β‖V‖ ≤ β·(largest degree) products.
+        T(β + δ) = T(δ) + e^{δV} T(β),   so   u(β + δ) = e^{-δc} e^{δV} u(β) + e^{-(β+δ)c} T(δ).
+
+    T(δ) is computed once; every step then needs e^{δV} times one block. Both
+    come from their Taylor series (_taylor_times). The factor e^{-βc} is taken
+    along step by step, so nothing overflows, and δ is small enough
+    (δ‖V‖₁ <= MAX_TAYLOR_STEP) that no single series overflows either.
     """
-    m, k = y.shape
+    h = betas[0]
+    if not np.allclose(betas, h * np.arange(1, len(betas) + 1)):
+        raise ValueError("betas must be h, 2h, 3h, ...")
+    steps = max(1, int(np.ceil(h * norm_V / MAX_TAYLOR_STEP)))   # steps per h
+    delta = h / steps
+    T_delta = _taylor_times(V_times, norm_V, delta * y, delta, first_divisor=2)
 
-    def K_times(v):
-        v = v.reshape(m + k, -1)
-        top, bottom = v[:m], v[m:]
-        return np.vstack([V_times(top) - c * top + y @ bottom, -c * bottom])
+    u = np.exp(-delta * c) * T_delta                              # u(δ)
+    result = []
+    for step in range(1, steps * len(betas) + 1):                 # u = u(step·δ)
+        if step > 1:
+            u = (np.exp(-delta * c) * _taylor_times(V_times, norm_V, u, delta, first_divisor=1)
+                 + np.exp(-step * delta * c) * T_delta)
+        if step % steps == 0:
+            result.append(u)
+    return result
 
-    def K_transposed_times(v):                                # expm_multiply's norm estimate needs it
-        v = v.reshape(m + k, -1)
-        top, bottom = v[:m], v[m:]
-        return np.vstack([V_transposed_times(top) - c * top, y.T @ top - c * bottom])
 
-    K = LinearOperator((m + k, m + k), matvec=K_times, rmatvec=K_transposed_times,
-                       matmat=K_times, rmatmat=K_transposed_times, dtype=float)
-    start = np.vstack([np.zeros((m, k)), np.eye(k)])
-    if len(betas) == 1:
-        ends = [expm_multiply(betas[0] * K, start, traceA=-betas[0] * c * (m + k))]
-    else:
-        ends = expm_multiply(K, start, start=betas[0], stop=betas[-1], num=len(betas),
-                             endpoint=True, traceA=-c * (m + k))
-    return [end[:m] for end in ends]
+MAX_TAYLOR_STEP = 50.0    # largest δ‖V‖₁ in one Taylor series: its terms stay below e^50 times the start
+
+
+def _taylor_times(V_times, norm_V: float, v: np.ndarray, delta: float, first_divisor: int) -> np.ndarray:
+    """
+    Σ_j t_j with t_0 = v and t_j = δ V t_{j-1} / (j - 1 + first_divisor):
+
+        first_divisor = 1:  Σ_j (δV)^j v / j!            = e^{δV} v
+        first_divisor = 2:  Σ_j δ^j V^j v / (j+1)!, v = δy  = δ ψ₁(δV) y
+
+    V, y and the start blocks are never negative, so every term is >= 0 and
+    adding them loses no accuracy. Stopping rule: ‖t_{j+1}‖₁ <= r ‖t_j‖₁ with
+    r = δ‖V‖₁ / (j + first_divisor), and r only falls as j grows, so once r < 1
+    everything after t_j adds at most ‖t_j‖₁ r / (1 - r). The series stops when
+    that is below machine precision times the sum, column by column.
+    """
+    total = v.copy()
+    term = v
+    j = 0
+    while True:
+        j += 1
+        term = delta * V_times(term) / (j - 1 + first_divisor)
+        total += term
+        r = delta * norm_V / (j + first_divisor)
+        if r < 1 and np.all(np.abs(term).sum(axis=0) * r / (1 - r)
+                            <= np.finfo(float).eps * np.abs(total).sum(axis=0)):
+            return total
 
 
 # ------------------------------------------------- from scores to a portfolio
