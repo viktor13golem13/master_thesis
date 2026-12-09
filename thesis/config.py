@@ -11,9 +11,10 @@ from thesis.graph import GraphType
 from thesis.metrics import sharpe_ratio_lo
 
 # --------------------------------------------------------------------- files
-TRAIN_PATH = "dataset/train.csv"
+TRAIN_PATH = "dataset/train.csv"                   # euro total return (build_dataset.py)
 TEST_PATH = "dataset/test.csv"
-BENCHMARK_PATH = "dataset/raw_files/vanguard.csv"   # Vanguard Total Bond Market ETF, the paper's S&P 500 analogue
+BENCHMARK_PATH = "dataset/benchmark.csv"           # Vanguard Total Bond Market ETF in euro, total return
+SERIES_SOURCES_PATH = "dataset/series_sources.csv" # where each series' euro total return comes from
 CLEANING_REPORT_PATH = "dataset/cleaning_report.csv"
 TRAIN_RESULTS_PATH = "results_train.parquet"
 STRATEGY_RETURNS_PATH = "strategy_returns_train.npy"   # daily returns of each distinct strategy portfolio
@@ -28,6 +29,54 @@ SP500_RESULTS_PATH = "results_sp500.parquet"
 SP500_STRATEGY_RETURNS_PATH = "strategy_returns_sp500.npy"
 
 # ------------------------------------------------ 0. building train and test
+# Every series in euro and as total return, as a euro investor would earn it:
+# the local-currency data below, plus the Datastream download of 1 December
+# 2026 (see data.build_train_test).
+LIBRARY_DOWNLOAD = "dataset/raw_files/datastream_2026-12-01.xlsx"
+LIBRARY_REQUESTS = "dataset/download_list/5_datastream_requests_short.txt"   # the code behind every column
+LIBRARY_SHEET_TYPOS = {'A_total_return_euro_"': "A_total_return_euro_3"}
+CODE_MAP = "dataset/download_list/4_code_map.csv"                            # series name -> Datastream code
+BENCHMARK_REQUEST = "@BND(RI)~E"
+
+# Exchange rates in the download: units of each currency per euro (WM/Reuters).
+EXCHANGE_RATES = {
+    "USD": "USEURSP", "GBP": "UKEURSP", "JPY": "JPEURSP", "CAD": "CNEURSP", "CNY": "CHEURSP",
+    "CHF": "SWEURSP", "SEK": "SDEURSP", "NOK": "NWEURSP", "DKK": "DKEURSP", "AUD": "AUEURSP",
+    "NZD": "NZEURSP", "SGD": "SGEURSP", "HKD": "HKEURSP", "KRW": "KOEURSP", "MYR": "MYEURSP",
+    "IDR": "IDEURSP", "THB": "THEURSP", "PHP": "PHEURSP", "TWD": "TAEURSP", "INR": "INEURSP",
+    "MXN": "MXEURSP", "ZAR": "SAEURSP", "PLN": "POEURSP", "CZK": "CZEURSP", "HUF": "HNEURSP",
+    "ILS": "ISEURSP", "TRY": "TKEURSP", "BRL": "BREURSP",
+}
+
+# Series of the local-currency universe left out of the euro data.
+EXCLUDED_SERIES = {
+    **dict.fromkeys([
+        "FTSE Asian Broad Bond Index - Total Return",
+        "FTSE Asian Government 10+Y Bond Index - Total Return",
+        "FTSE Asian Government 15+Y Bond Index - Total Return",
+        "FTSE Asian Government 7-10Y Bond Index - Total Return",
+    ], "no access in the library's Datastream licence; currency unknown"),
+    **dict.fromkeys([
+        "FTSE Eurodollar Bond Index - Total Return",
+        "FTSE Singapore Treasury Bond Index - Total Return",
+        "FTSE World Broad Investment Grade 1-10Y Bond Index - Total Return",
+        "FTSE World Broad Investment Grade 3-5Y Bond Index - Total Return",
+        "FTSE World Government 7-10Y Bond Index - Total Return",
+    ], "no Datastream code found; currency unknown"),
+    **dict.fromkeys([
+        "FTSE Act UK ILG over 10Y index - PRICE INDEX",
+        "FTSE Asian Broad 1-3Y Bond Index - Total Return",
+    ], "wrong Datastream code: another index was downloaded"),
+    **dict.fromkeys([
+        "FTSE Canada Treasury-Japanese Investment Trust Bond Index - Total Return",
+        "FTSE Singapore Treasury-Japanese Investment Trust Bond Index - Total Return",
+    ], "euro version only from 2022, and no single exchange rate links it to the local data"),
+}
+
+# The local-currency data, as first downloaded (prices of 945 series; 282 of
+# the 745 used were price indices without coupons).
+TRAIN_LOCAL_PATH = "dataset/train_local.csv"
+TEST_LOCAL_PATH = "dataset/test_local.csv"
 # Datastream exports that share the same dates, in the order they are joined.
 DATASTREAM_EXPORTS = [
     "dataset/raw_files/datase3.csv",
@@ -50,7 +99,7 @@ REMOVED_BY_HAND = [
 ]
 
 # ------------------------------------------------------------------ 1. data
-RISK_FREE_SERIES = "FTSE 3-Month Treasury Bill Index - Total Return"
+RISK_FREE_SERIES = "FTSE 3-Month Euro Eurodeposit - Total Return"   # already in euro
 
 # Money-market series: not bonds, so never investable.
 CASH_PATTERN = r"(?i)treasury bill|eurodeposit|monetary rate"

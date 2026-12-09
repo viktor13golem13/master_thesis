@@ -1,9 +1,10 @@
 """
 Steps 0 and 1 — Build, load and clean the bond index data.
 
-Step 0 rebuilds train.csv and test.csv from the raw Datastream downloads:
-945 FTSE and iBoxx bond indices with daily price levels (train: 2017-2023,
-test: 2024-2025).
+Step 0 rebuilds train.csv and test.csv (train: 2017-2023, test: 2024-2025):
+first the local-currency data from the original Datastream downloads (945
+FTSE and iBoxx bond indices), then the euro total-return version used by
+the analysis, with the library download of 1 December 2026.
 
 Step 1 removes series that are unusable for the analysis. Each rule lists
 the series it removes; together they define the investable universe, which
@@ -23,10 +24,10 @@ from thesis import config
 
 @dataclass
 class Dataset:
-    train: pd.DataFrame        # price levels of investable series, indexed by date
+    train: pd.DataFrame        # euro total-return levels of investable series, indexed by date
     test: pd.DataFrame
-    risk_free: pd.Series       # 3-month T-bill price levels, train and test
-    benchmark: pd.Series       # Vanguard Total Bond Market ETF prices on the same days
+    risk_free: pd.Series       # 3-month euro deposit total-return levels, train and test
+    benchmark: pd.Series       # Vanguard Total Bond Market ETF, euro total return, same days
     report: pd.DataFrame       # every removed series and the rule that removed it
 
 
@@ -40,11 +41,133 @@ def split_by_year(series: pd.DataFrame | pd.Series, years: list[int]) -> dict[in
     return {y: series.loc[series.index.year == y].to_numpy(dtype=float) for y in years}
 
 
-# ------------------------------------------- step 0: building train and test
+# -------------------------------- step 0: building train and test in euro
 
-def build_train_test() -> tuple[pd.DataFrame, pd.DataFrame]:
+def build_train_test(download: pd.DataFrame, local: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series]:
     """
-    Rebuild train and test price levels from the raw downloads.
+    Train and test as euro total-return levels, and the benchmark.
+
+    download is read_library_download(), local the local-currency data
+    (build_local_train_test, train and test joined). Every series is
+
+        its source / units of the source's currency per euro,
+
+    with the source and currency listed in config.SERIES_SOURCES_PATH
+    (written by identify_sources). The risk-free series is already in euro.
+    """
+    dates = local.index
+    per_euro = exchange_rates(download).reindex(dates)
+    sources = pd.read_csv(config.SERIES_SOURCES_PATH, index_col="series", keep_default_na=False)
+    prices = {}
+    for series, (request, currency) in sources[["request", "currency"]].iterrows():
+        source = download[request].reindex(dates) if request else local[series]
+        prices[series] = source / per_euro[currency]
+    prices = pd.DataFrame(prices)
+    prices[config.RISK_FREE_SERIES] = local[config.RISK_FREE_SERIES]
+    benchmark = download[config.BENCHMARK_REQUEST].reindex(dates).rename("benchmark")
+    train = prices.loc[f"{config.TRAIN_YEARS[0]}-01-01":f"{config.TRAIN_YEARS[1]}-12-31"]
+    test = prices.loc[f"{config.TEST_YEARS[0]}-01-01":f"{config.TEST_YEARS[1]}-12-31"]
+    return train, test, benchmark
+
+
+def identify_sources(download: pd.DataFrame, local: pd.DataFrame) -> pd.DataFrame:
+    """
+    For every series of the local-currency universe (minus config.EXCLUDED_SERIES):
+    the download column its euro total return is made from ('request', empty for
+    the local data) and the currency of that source.
+
+      - Total-return series whose euro version ('~E') covers the whole period: that
+        euro version, as is.
+      - Total-return series whose euro version starts later: the local data, in the
+        currency that turns it into the euro version where both exist.
+      - Former price-only series: the total return in local currency ('(RI)'), in the
+        currency that turns it into the euro version. Datastream rounds its euro
+        values, which for currencies such as the rupiah are around 0.01, so its own
+        euro version of these series loses most daily moves.
+      - Pan-Asia indices, which Datastream would not convert: '(RI)' in the currency
+        of their name (USD, or THB for the two 'THB Index' series).
+
+    'fit' is matching_currency's distance between the converted source and the euro
+    version (0 = they move identically; rounding of the euro version makes it slightly positive).
+    """
+    removed = set(removed_series(local)["series"])
+    universe = [c for c in local.columns if c not in removed]
+    codes = pd.read_csv(config.CODE_MAP, index_col="column")
+    per_euro = exchange_rates(download).reindex(local.index)
+    rows = {}
+    for series in universe:
+        if series in config.EXCLUDED_SERIES:
+            continue
+        code, price_only = codes.loc[series, "code"], codes.loc[series, "price_only"]
+        euro = download.get(f"{code}(RI)~E" if price_only else f"{code}~E")
+        if euro is None or euro.isna().all():          # Pan-Asia
+            request, currency, fit = f"{code}(RI)", ("THB" if "THB Index" in series else "USD"), np.nan
+        elif price_only:
+            request = f"{code}(RI)"
+            currency, fit = matching_currency(download[request].reindex(local.index), euro.reindex(local.index), per_euro)
+        elif euro.reindex(local.index).notna().all():
+            request, currency, fit = f"{code}~E", "EUR", 0.0
+        else:
+            request = ""
+            currency, fit = matching_currency(local[series], euro.reindex(local.index), per_euro)
+        rows[series] = {"request": request, "currency": currency, "fit": fit}
+    sources = pd.DataFrame.from_dict(rows, orient="index")
+    sources.index.name = "series"
+    return sources
+
+
+def matching_currency(source: pd.Series, euro: pd.Series, per_euro: pd.DataFrame) -> tuple[str, float]:
+    """The currency c for which source / per_euro[c] moves most like euro, and that distance.
+
+    The two may be on a different base (index value), so the gap log(source / per_euro[c]) - log(euro) is compared
+    with its own median: distance = median |gap - median(gap)|, which is 0 for the right currency up to rounding."""
+    distance = {}
+    for c in per_euro:
+        gap = np.log(source / per_euro[c]) - np.log(euro)
+        distance[c] = float(np.nanmedian(np.abs(gap - np.nanmedian(gap))))
+    best = min(distance, key=distance.get)
+    return best, distance[best]
+
+
+def exchange_rates(download: pd.DataFrame) -> pd.DataFrame:
+    """Units of each currency per euro (column 'EUR' is 1), by date."""
+    rates = pd.DataFrame({currency: download[code] for currency, code in config.EXCHANGE_RATES.items()})
+    rates["EUR"] = 1.0
+    return rates
+
+
+def read_library_download() -> pd.DataFrame:
+    """
+    The Datastream download of 1 December 2026 as one table: one column per
+    request (e.g. 'BMAU10Y(RI)~E' or 'USEURSP'), by date. Each sheet holds the
+    requests of the batch with the same name in config.LIBRARY_REQUESTS, in order;
+    Datastream's error texts ('$$ER: ...') become NaN. The Pan-Asia requests
+    were made twice, with identical results; the first copy is kept.
+    """
+    batches = {}
+    lines = open(config.LIBRARY_REQUESTS, encoding="utf-8").read().splitlines()
+    for header, formula in zip(lines, lines[1:]):
+        if header.startswith("--- ") and formula.startswith("=DSGRID"):
+            batches[header.split()[1]] = re.search(r'"([^"]*)"', formula).group(1).split(",")
+    columns = []
+    for sheet, table in pd.read_excel(config.LIBRARY_DOWNLOAD, sheet_name=None, index_col=0).items():
+        sheet = config.LIBRARY_SHEET_TYPOS.get(sheet.strip(), sheet.strip())
+        if sheet in batches:
+            requests = batches[sheet]
+            table = table.iloc[:, :len(requests)].set_axis(requests, axis=1)
+            columns.append(table.apply(pd.to_numeric, errors="coerce"))
+    download = pd.concat(columns, axis=1)
+    download = download.loc[download.index.notna(), ~download.columns.duplicated()]
+    download.index = pd.to_datetime(download.index)
+    download.index.name = "Date"
+    return download
+
+
+# ------------------------------------ the local-currency data it starts from
+
+def build_local_train_test() -> tuple[pd.DataFrame, pd.DataFrame]:
+    """
+    Rebuild the local-currency train and test price levels from the original raw downloads.
 
     Joins every download, keeps only series with data on every day of
     2017-2025 (and not listed in config.REMOVED_BY_HAND), then splits by year.
@@ -197,10 +320,7 @@ def load_sp500(verbose: bool = True) -> Dataset:
 
 def load_benchmark(dates: pd.DatetimeIndex) -> pd.Series:
     """
-    Vanguard Total Bond Market ETF prices on the given days (the paper
-    compares against the S&P 500 index; this is the bond-market analogue).
-    The raw file repeats two days in May 2026; the repeats are dropped.
+    Vanguard Total Bond Market ETF, euro total return, on the given days (the
+    paper compares against the S&P 500 index; this is the bond-market analogue).
     """
-    prices = pd.read_csv(config.BENCHMARK_PATH, index_col="Date", parse_dates=True).iloc[:, 0]
-    prices = prices[~prices.index.duplicated()].sort_index()
-    return prices.reindex(dates)
+    return pd.read_csv(config.BENCHMARK_PATH, index_col="Date", parse_dates=True).iloc[:, 0].reindex(dates)

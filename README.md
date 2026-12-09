@@ -3,8 +3,8 @@
 Master's thesis, KU Leuven (supervisors: Prof. Vannieuwenhoven and Prof. Noferini).
 
 This code replicates Arslan, Noferini & Vrontos (2024), *Portfolio Management
-Using Graph Centralities: Review and Comparison*, on 745 FTSE and iBoxx bond
-indices instead of S&P 500 stocks, and adds a held-out test set
+Using Graph Centralities: Review and Comparison*, on 727 FTSE and iBoxx bond
+indices (total return in euro) instead of S&P 500 stocks, and adds a held-out test set
 (2024–2025), which the paper does not have.
 
 ## The idea
@@ -23,7 +23,8 @@ python3 -m venv --without-pip .venv          # the system has no python3-venv
 .venv/bin/python get-pip.py                  # from https://bootstrap.pypa.io/get-pip.py
 .venv/bin/pip install -r requirements.txt
 
-.venv/bin/python main.py                     # grid search on the training years (~6 h, 10 workers)
+.venv/bin/python build_dataset.py            # euro total-return train/test/benchmark (~1 min)
+.venv/bin/python main.py                     # grid search on the training years (several hours, 10 workers)
 .venv/bin/python -m pytest                   # tests (~1 s)
 ```
 
@@ -38,8 +39,8 @@ The pipeline runs top to bottom in this order:
 
 | Step | File | What it does | Paper |
 |---|---|---|---|
-| 0 | [thesis/data.py](thesis/data.py) | Rebuilds `train.csv` / `test.csv` from the raw Datastream downloads (`build_train_test`) | — |
-| 1 | [thesis/data.py](thesis/data.py) | Loads prices, removes 200 unusable series (duplicates, cash, broken or stale data) | — |
+| 0 | [thesis/data.py](thesis/data.py), [build_dataset.py](build_dataset.py) | Builds `train.csv` / `test.csv` / `benchmark.csv` in euro, total return, from the Datastream downloads | — |
+| 1 | [thesis/data.py](thesis/data.py) | Loads prices, removes unusable series (duplicates, cash, broken or stale data) | — |
 | 2 | [thesis/correlation.py](thesis/correlation.py) | One correlation matrix per year from all 125-day rolling windows in the year; optional Ledoit–Wolf shrinkage | 3.1 |
 | 3 | [thesis/graph.py](thesis/graph.py) | Correlation (or covariance, semicorrelation) matrix → adjacency matrix (8 graph types, threshold θ) | 3.2–3.3 |
 | 4 | [thesis/centrality.py](thesis/centrality.py) | Degree, Katz, Katz-min, exponential, their subgraph versions, NBTW (resolvent and exponential), betweenness; weights of the m most central or peripheral bonds | 2.1, 3.4 |
@@ -83,8 +84,11 @@ Two conventions keep the pieces interchangeable:
 
 ## How train.csv and test.csv were built
 
-`thesis.data.build_train_test()` recreates both files from `dataset/raw_files/`,
-and a test checks that the result is identical to the files on disk:
+Every series is a **total return in euro**: what a euro investor earns,
+coupons included, without currency hedging. Two steps, each checked by a test.
+
+**The local-currency data** (`train_local.csv`, `test_local.csv`):
+`thesis.data.build_local_train_test()` recreates both files from `dataset/raw_files/`:
 
 1. Join the four Datastream exports (`datase3`, `dataset1`, `dataset2`,
    `dataset4`), dropping the 11 `#ERROR` columns (series the licence could
@@ -96,6 +100,36 @@ and a test checks that the result is identical to the files on disk:
 
 Constant and duplicate series were *not* removed at this stage; step 1
 (`load_dataset`) removes them, together with other unusable series.
+
+**The euro total return** (`build_dataset.py`): the local data had two problems:
+prices in many currencies, and 282 of the 745 series were price indices without
+coupons. A second Datastream download (1 December 2026,
+`raw_files/datastream_2026-12-01.xlsx`) added euro versions, total-return
+versions, 28 WM/Reuters exchange rates and the benchmark. Each series is then
+*source / units of its currency per euro* (`thesis.data.build_train_test`):
+
+| Series | Source | Currency |
+|---|---|---|
+| 270 total-return series with a euro version for all of 2017–2025 | Datastream's euro version (`~E`) | — |
+| 181 total-return series whose euro version starts later | the local data | found from the euro version |
+| 230 former price-only series | Datastream's total return in local currency (`(RI)`) | found from the euro version |
+| 51 iBoxx ABF Pan-Asia indices (no euro version) | `(RI)` | USD, or THB for the two "THB Index" series |
+
+Datastream's own euro version is not used for the price-only series: it is
+rounded, and for currencies such as the rupiah its values are about 0.01, so
+most daily moves are lost. **The currency** of a source is the one, among the
+28, whose exchange rate turns it into the euro version on the days both exist
+(`matching_currency`): for the right currency, log(source / rate) − log(euro version)
+is constant (the two may start from a different base), for a wrong one it moves
+with the exchange rate. The chosen currency and the size of that leftover
+movement (`fit`, median 0, at most 0.018) are in `dataset/series_sources.csv`.
+
+13 series are left out (`config.EXCLUDED_SERIES`): no access or no Datastream
+code (9), a code that turned out to be another index (2), and two whose
+euro version starts in 2022 and matches no single currency. Of the remaining
+732, step 1 removes 5 duplicates and the cash series, leaving **727**.
+The risk-free rate is the FTSE 3-Month Euro Eurodeposit (total return, in euro).
+2026 is not used: the Eurodeposit series is only in the local data, which ends in 2025.
 
 ## The grid
 
@@ -140,9 +174,9 @@ Download the data first:
 
 ## Differences from the paper
 
-- **Bonds, not stocks**: the indices are in their own currencies and trade in
-  different time zones, which lowers measured correlations for, e.g., Asian
-  markets.
+- **Bonds, not stocks**: the indices are converted to euro (unhedged), so
+  currency moves are part of their returns, and they trade in different time
+  zones, which lowers measured correlations for, e.g., Asian markets.
 - **Held-out test set** (2024–2025), untouched while choosing strategies.
 - **Graph types**: the paper's 4 transforms × 8 adjacency options reduce to
   8 distinct graphs, because every θ ≥ 0. The paper describes transform A3
@@ -206,9 +240,8 @@ Download the data first:
   (`weighted_nbtw_exponential_subgraph`) but not part of the grid.
 - **NBTW's α** is a fraction of 1/ρ(A), as for Katz, instead of a fraction of the NBTW
   convergence radius μ (which needs a numerical search); every such α is valid because μ > 1/ρ(A).
-- **Benchmark**: the Vanguard Total Bond Market ETF instead of the S&P 500
-  index, plus the equal-weight portfolio of all bonds. The Vanguard series
-  is a price series (it excludes coupons), so it understates the ETF's
-  total return.
+- **Benchmark**: the Vanguard Total Bond Market ETF (BND, total return in
+  euro) instead of the S&P 500 index, plus the equal-weight portfolio of all
+  bonds.
 - **Only equal weights** so far; the paper's minimum-variance and
   mean-variance portfolios are optional future work.
