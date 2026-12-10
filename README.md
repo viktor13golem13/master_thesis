@@ -23,7 +23,7 @@ python3 -m venv --without-pip .venv          # the system has no python3-venv
 .venv/bin/python get-pip.py                  # from https://bootstrap.pypa.io/get-pip.py
 .venv/bin/pip install -r requirements.txt
 
-.venv/bin/python build_dataset.py            # euro total-return train/test/benchmark (~1 min)
+.venv/bin/python build_dataset.py            # total-return train/test/benchmark, all 3 versions (~1 min)
 .venv/bin/python main.py                     # grid search on the training years (~4 h, 10 workers)
 THESIS_RETURNS=hedged_free .venv/bin/python main.py   # the same, hedged for free (files get _hedged_free)
 THESIS_RETURNS=hedged .venv/bin/python main.py        # the same, hedged at a cost (files get _hedged)
@@ -41,7 +41,7 @@ The pipeline runs top to bottom in this order:
 
 | Step | File | What it does | Paper |
 |---|---|---|---|
-| 0 | [thesis/data.py](thesis/data.py), [build_dataset.py](build_dataset.py) | Builds `train.csv` / `test.csv` / `benchmark.csv` in euro, total return, from the Datastream downloads | — |
+| 0 | [thesis/build_data.py](thesis/build_data.py), [build_dataset.py](build_dataset.py) | Builds `train.csv` / `test.csv` / `benchmark.csv` (total return; euro, hedged for free, hedged at a cost) from the Datastream downloads | — |
 | 1 | [thesis/data.py](thesis/data.py) | Loads prices, removes unusable series (duplicates, cash, broken or stale data) | — |
 | 2 | [thesis/correlation.py](thesis/correlation.py) | One correlation matrix per year from all 125-day rolling windows in the year; optional Ledoit–Wolf shrinkage | 3.1 |
 | 3 | [thesis/graph.py](thesis/graph.py) | Correlation (or covariance, semicorrelation) matrix → adjacency matrix (8 graph types, threshold θ) | 3.2–3.3 |
@@ -89,8 +89,8 @@ Two conventions keep the pieces interchangeable:
 Every series is a **total return in euro**: what a euro investor earns,
 coupons included, without currency hedging. Two steps, each checked by a test.
 
-**The local-currency data** (`train_local.csv`, `test_local.csv`):
-`thesis.data.build_local_train_test()` recreates both files from `dataset/raw_files/`:
+**The old data** (`train_local.csv`, `test_local.csv`, in local currency):
+`thesis.build_data.build_old_data()` recreates both files from `dataset/raw_files/`:
 
 1. Join the four Datastream exports (`datase3`, `dataset1`, `dataset2`,
    `dataset4`), dropping the 11 `#ERROR` columns (series the licence could
@@ -103,17 +103,17 @@ coupons included, without currency hedging. Two steps, each checked by a test.
 Constant and duplicate series were *not* removed at this stage; step 1
 (`load_dataset`) removes them, together with other unusable series.
 
-**The euro total return** (`build_dataset.py`): the local data had two problems:
+**The euro total return** (`build_dataset.py`): the old data had two problems:
 prices in many currencies, and 282 of the 745 series were price indices without
-coupons. A second Datastream download (1 December 2026,
+coupons. The new data, a second Datastream download (1 December 2026,
 `raw_files/datastream_2026-12-01.xlsx`) added euro versions, total-return
 versions, 28 WM/Reuters exchange rates and the benchmark. Each series is then
-*source / units of its currency per euro* (`thesis.data.build_train_test`):
+*source / units of its currency per euro* (`thesis.build_data.build_train_test`):
 
 | Series | Source | Currency |
 |---|---|---|
 | 270 total-return series with a euro version for all of 2017–2025 | Datastream's euro version (`~E`) | — |
-| 181 total-return series whose euro version starts later | the local data | found from the euro version |
+| 181 total-return series whose euro version starts later | the old data | found from the euro version |
 | 230 former price-only series | Datastream's total return in local currency (`(RI)`) | found from the euro version |
 | 51 iBoxx ABF Pan-Asia indices (no euro version) | `(RI)` | USD, or THB for the two "THB Index" series |
 
@@ -123,15 +123,17 @@ most daily moves are lost. **The currency** of a source is the one, among the
 28, whose exchange rate turns it into the euro version on the days both exist
 (`matching_currency`): for the right currency, log(source / rate) − log(euro version)
 is constant (the two may start from a different base), for a wrong one it moves
-with the exchange rate. The chosen currency and the size of that leftover
-movement (`fit`, median 0, at most 0.018) are in `dataset/series_sources.csv`.
+with the exchange rate. `dataset/series_sources.csv` has, for every series,
+where its own-currency total return is (`data`: old or new, `column`), its
+Datastream euro version if that is used as is (`euro_column`), its `currency`
+and the size of that leftover movement (`fit`, median 0, at most 0.018).
 
 13 series are left out (`config.EXCLUDED_SERIES`): no access or no Datastream
 code (9), a code that turned out to be another index (2), and two whose
 euro version starts in 2022 and matches no single currency. Of the remaining
 732, step 1 removes 5 duplicates and the cash series, leaving **727**.
 The risk-free rate is the FTSE 3-Month Euro Eurodeposit (total return, in euro).
-2026 is not used: the Eurodeposit series is only in the local data, which ends in 2025.
+2026 is not used: the Eurodeposit series is only in the old data, which ends in 2025.
 
 **Three versions of the returns** (`config.RETURNS`, set with `THESIS_RETURNS`).
 In euro, returns include currency moves, which shape the graph: the dollar-linked
@@ -149,12 +151,12 @@ Hedging is not free: a forward contract costs the interest-rate difference
 between the two currencies. `hedged_free` ignores this, so a short-dated
 dollar bond earns the dollar rate against a euro risk-free rate, which
 flatters bonds from high-rate countries. `hedged` charges it, using the
-deposit-rate indices of the local data (`config.DEPOSIT_RATES`, 3-month
+deposit-rate indices of the old data (`config.DEPOSIT_RATES`, 3-month
 where available; the Hong Kong dollar, pegged to the dollar, uses the dollar
 rate). It leaves out series without a deposit rate for their currency
 (CNY, PHP, THB, KRW, IDR, INR, MXN, NOK, NZD, SEK) and 15 multi-currency
-composites, whose local data matches no single currency. Each series' own
-currency is in the `own_currency` column of `dataset/series_sources.csv`.
+composites, whose old data matches no single currency (`currency` "mixed"
+in `dataset/series_sources.csv`).
 
 ## The grid
 

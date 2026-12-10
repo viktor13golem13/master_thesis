@@ -27,7 +27,7 @@ SUFFIX = {"euro": "", "hedged_free": "_hedged_free", "hedged": "_hedged"}[RETURN
 TRAIN_PATH = f"dataset/train{SUFFIX}.csv"
 TEST_PATH = f"dataset/test{SUFFIX}.csv"
 BENCHMARK_PATH = f"dataset/benchmark{SUFFIX}.csv"  # Vanguard Total Bond Market ETF, total return
-SERIES_SOURCES_PATH = "dataset/series_sources.csv" # where each series' total return comes from, and its currency
+SERIES_SOURCES_PATH = "dataset/series_sources.csv" # identify_sources: where each series comes from, its currency
 CLEANING_REPORT_PATH = f"dataset/cleaning_report{SUFFIX}.csv"
 TRAIN_RESULTS_PATH = f"results_train{SUFFIX}.parquet"
 STRATEGY_RETURNS_PATH = f"strategy_returns_train{SUFFIX}.npy"   # daily returns of each distinct strategy portfolio
@@ -43,15 +43,15 @@ SP500_STRATEGY_RETURNS_PATH = "strategy_returns_sp500.npy"
 
 # ------------------------------------------------ 0. building train and test
 # Every series in euro and as total return, as a euro investor would earn it:
-# the local-currency data below, plus the Datastream download of 1 December
-# 2026 (see data.build_train_test).
-LIBRARY_DOWNLOAD = "dataset/raw_files/datastream_2026-12-01.xlsx"
-LIBRARY_REQUESTS = "dataset/download_list/5_datastream_requests_short.txt"   # the code behind every column
-LIBRARY_SHEET_TYPOS = {'A_total_return_euro_"': "A_total_return_euro_3"}
+# the old data below (local currency), plus the new data: the Datastream
+# download of 1 December 2026 (see build_data.build_train_test).
+NEW_DATA_PATH = "dataset/raw_files/datastream_2026-12-01.xlsx"
+NEW_DATA_REQUESTS = "dataset/download_list/5_datastream_requests_short.txt"   # the code behind every column
+NEW_DATA_SHEET_TYPOS = {'A_total_return_euro_"': "A_total_return_euro_3"}
 CODE_MAP = "dataset/download_list/4_code_map.csv"                            # series name -> Datastream code
 BENCHMARK_REQUEST = {"euro": "@BND(RI)~E", "hedged_free": "@BND(RI)", "hedged": "@BND(RI)"}   # BND in euro / in dollars
 
-# Exchange rates in the download: units of each currency per euro (WM/Reuters).
+# Exchange rates in the new data: units of each currency per euro (WM/Reuters).
 EXCHANGE_RATES = {
     "USD": "USEURSP", "GBP": "UKEURSP", "JPY": "JPEURSP", "CAD": "CNEURSP", "CNY": "CHEURSP",
     "CHF": "SWEURSP", "SEK": "SDEURSP", "NOK": "NWEURSP", "DKK": "DKEURSP", "AUD": "AUEURSP",
@@ -61,7 +61,7 @@ EXCHANGE_RATES = {
     "ILS": "ISEURSP", "TRY": "TKEURSP", "BRL": "BREURSP",
 }
 
-# Deposit rates (total-return indices in the local data) for hedging into euro at a
+# Deposit rates (total-return indices in the old data) for hedging into euro at a
 # cost; 3-month where it exists, else the nearest maturity. The Hong Kong dollar is
 # pegged to the US dollar and uses its rate.
 DEPOSIT_RATES = {
@@ -81,8 +81,8 @@ DEPOSIT_RATES = {
     "HUF": "FTSE 6-Month Hungarian Forint Eurodeposit - Total Return",
     "HKD": "FTSE 3-Month US Dollar Eurodeposit - Total Return",
 }
-# A series whose local data matches no single currency this well is a
-# multi-currency composite (see data.identify_sources).
+# A series whose old data matches no single currency this well is a
+# multi-currency composite (see build_data.identify_sources).
 MIXED_CURRENCY_FIT = 0.005
 
 # Series of the local-currency universe left out of the euro data.
@@ -107,13 +107,13 @@ EXCLUDED_SERIES = {
     **dict.fromkeys([
         "FTSE Canada Treasury-Japanese Investment Trust Bond Index - Total Return",
         "FTSE Singapore Treasury-Japanese Investment Trust Bond Index - Total Return",
-    ], "euro version only from 2022, and no single exchange rate links it to the local data"),
+    ], "euro version only from 2022, and no single exchange rate links it to the old data"),
 }
 
-# The local-currency data, as first downloaded (prices of 945 series; 282 of
+# The old data: local currency, as first downloaded (prices of 945 series; 282 of
 # the 745 used were price indices without coupons).
-TRAIN_LOCAL_PATH = "dataset/train_local.csv"
-TEST_LOCAL_PATH = "dataset/test_local.csv"
+OLD_TRAIN_PATH = "dataset/train_local.csv"
+OLD_TEST_PATH = "dataset/test_local.csv"
 # Datastream exports that share the same dates, in the order they are joined.
 DATASTREAM_EXPORTS = [
     "dataset/raw_files/datase3.csv",
