@@ -24,7 +24,9 @@ python3 -m venv --without-pip .venv          # the system has no python3-venv
 .venv/bin/pip install -r requirements.txt
 
 .venv/bin/python build_dataset.py            # euro total-return train/test/benchmark (~1 min)
-.venv/bin/python main.py                     # grid search on the training years (several hours, 10 workers)
+.venv/bin/python main.py                     # grid search on the training years (~4 h, 10 workers)
+THESIS_RETURNS=hedged_free .venv/bin/python main.py   # the same, hedged for free (files get _hedged_free)
+THESIS_RETURNS=hedged .venv/bin/python main.py        # the same, hedged at a cost (files get _hedged)
 .venv/bin/python -m pytest                   # tests (~1 s)
 ```
 
@@ -130,6 +132,29 @@ euro version starts in 2022 and matches no single currency. Of the remaining
 732, step 1 removes 5 duplicates and the cash series, leaving **727**.
 The risk-free rate is the FTSE 3-Month Euro Eurodeposit (total return, in euro).
 2026 is not used: the Eurodeposit series is only in the local data, which ends in 2025.
+
+**Three versions of the returns** (`config.RETURNS`, set with `THESIS_RETURNS`).
+In euro, returns include currency moves, which shape the graph: the dollar-linked
+indices move together with the dollar and form its largest cluster. The hedged
+versions remove the currency, which separates what the graph finds in bonds
+from what it finds in currencies.
+
+| Version | Every series is | Series | Benchmark |
+|---|---|---|---|
+| `euro` (default) | its total return in euro, unhedged | 727 | BND in euro |
+| `hedged_free` | its total return in its own currency: hedged into euro for free | 727 | BND in dollars |
+| `hedged` | hedged into euro at a cost: own-currency return − its deposit rate + euro deposit rate | 568 | BND, hedged the same way |
+
+Hedging is not free: a forward contract costs the interest-rate difference
+between the two currencies. `hedged_free` ignores this, so a short-dated
+dollar bond earns the dollar rate against a euro risk-free rate, which
+flatters bonds from high-rate countries. `hedged` charges it, using the
+deposit-rate indices of the local data (`config.DEPOSIT_RATES`, 3-month
+where available; the Hong Kong dollar, pegged to the dollar, uses the dollar
+rate). It leaves out series without a deposit rate for their currency
+(CNY, PHP, THB, KRW, IDR, INR, MXN, NOK, NZD, SEK) and 15 multi-currency
+composites, whose local data matches no single currency. Each series' own
+currency is in the `own_currency` column of `dataset/series_sources.csv`.
 
 ## The grid
 

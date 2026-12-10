@@ -3,6 +3,8 @@ Every setting of the experiment, in pipeline order.
 
 Change a value here and rerun main.py; no other file needs to change.
 """
+import os
+
 from thesis.centrality import (
     betweenness, degree, exponential, exponential_subgraph, katz, katz_min,
     katz_subgraph, nbtw, nbtw_exponential, nbtw_exponential_subgraph, nbtw_subgraph,
@@ -11,13 +13,24 @@ from thesis.graph import GraphType
 from thesis.metrics import sharpe_ratio_lo
 
 # --------------------------------------------------------------------- files
-TRAIN_PATH = "dataset/train.csv"                   # euro total return (build_dataset.py)
-TEST_PATH = "dataset/test.csv"
-BENCHMARK_PATH = "dataset/benchmark.csv"           # Vanguard Total Bond Market ETF in euro, total return
-SERIES_SOURCES_PATH = "dataset/series_sources.csv" # where each series' euro total return comes from
-CLEANING_REPORT_PATH = "dataset/cleaning_report.csv"
-TRAIN_RESULTS_PATH = "results_train.parquet"
-STRATEGY_RETURNS_PATH = "strategy_returns_train.npy"   # daily returns of each distinct strategy portfolio
+# Which returns the analysis uses (all total returns, built by build_dataset.py):
+#   "euro"        - in euro, unhedged: what a euro investor earns, currency moves included
+#   "hedged_free" - each index in its own currency: a euro investor who hedges the
+#                   currency for free (ignoring the cost of hedging)
+#   "hedged"      - hedged into euro at a cost: own-currency return minus the
+#                   currency's deposit rate plus the euro deposit rate; only series
+#                   with one currency that has a deposit rate (DEPOSIT_RATES)
+# Switch with the environment variable, e.g. THESIS_RETURNS=hedged .venv/bin/python main.py
+RETURNS = os.environ.get("THESIS_RETURNS", "euro")
+SUFFIX = {"euro": "", "hedged_free": "_hedged_free", "hedged": "_hedged"}[RETURNS]   # added to every data and result file
+
+TRAIN_PATH = f"dataset/train{SUFFIX}.csv"
+TEST_PATH = f"dataset/test{SUFFIX}.csv"
+BENCHMARK_PATH = f"dataset/benchmark{SUFFIX}.csv"  # Vanguard Total Bond Market ETF, total return
+SERIES_SOURCES_PATH = "dataset/series_sources.csv" # where each series' total return comes from, and its currency
+CLEANING_REPORT_PATH = f"dataset/cleaning_report{SUFFIX}.csv"
+TRAIN_RESULTS_PATH = f"results_train{SUFFIX}.parquet"
+STRATEGY_RETURNS_PATH = f"strategy_returns_train{SUFFIX}.npy"   # daily returns of each distinct strategy portfolio
 
 # S&P 500 stocks, the paper's own data, as a check of the replication (main_sp500.py)
 SP500_PRICES_PATH = "dataset/sp500/prices.csv"     # written by download_sp500.py
@@ -36,7 +49,7 @@ LIBRARY_DOWNLOAD = "dataset/raw_files/datastream_2026-12-01.xlsx"
 LIBRARY_REQUESTS = "dataset/download_list/5_datastream_requests_short.txt"   # the code behind every column
 LIBRARY_SHEET_TYPOS = {'A_total_return_euro_"': "A_total_return_euro_3"}
 CODE_MAP = "dataset/download_list/4_code_map.csv"                            # series name -> Datastream code
-BENCHMARK_REQUEST = "@BND(RI)~E"
+BENCHMARK_REQUEST = {"euro": "@BND(RI)~E", "hedged_free": "@BND(RI)", "hedged": "@BND(RI)"}   # BND in euro / in dollars
 
 # Exchange rates in the download: units of each currency per euro (WM/Reuters).
 EXCHANGE_RATES = {
@@ -47,6 +60,30 @@ EXCHANGE_RATES = {
     "MXN": "MXEURSP", "ZAR": "SAEURSP", "PLN": "POEURSP", "CZK": "CZEURSP", "HUF": "HNEURSP",
     "ILS": "ISEURSP", "TRY": "TKEURSP", "BRL": "BREURSP",
 }
+
+# Deposit rates (total-return indices in the local data) for hedging into euro at a
+# cost; 3-month where it exists, else the nearest maturity. The Hong Kong dollar is
+# pegged to the US dollar and uses its rate.
+DEPOSIT_RATES = {
+    "EUR": "FTSE 3-Month Euro Eurodeposit - Total Return",
+    "USD": "FTSE 3-Month US Dollar Eurodeposit - Total Return",
+    "GBP": "FTSE 3-Month UK Sterling Eurodeposit - Total Return",
+    "JPY": "FTSE 3-Month Japanese Yen Eurodeposit - Total Return",
+    "CHF": "FTSE 3-Month Swiss Franc Eurodeposit - Total Return",
+    "AUD": "FTSE 3-Month Australian Dollar Eurodeposit - Total Return",
+    "CAD": "FTSE 3-Month Canadian Dollar Eurodeposit - Total Return",
+    "ZAR": "FTSE 3-Month South African Rand Eurodeposit Index - Total Return",
+    "SGD": "FTSE 3-Month Singapore Dollar Eurodeposit - Total Return",
+    "MYR": "FTSE 2-Month Malaysian Ringgit Eurodeposit - Total Return",
+    "PLN": "FTSE 2-Month Polish Zloty Eurodeposit - Total Return",
+    "CZK": "FTSE 6-Month Czech Koruna Eurodeposit - Total Return",
+    "DKK": "FTSE 6-Month Danish Krone Eurodeposit - Total Return",
+    "HUF": "FTSE 6-Month Hungarian Forint Eurodeposit - Total Return",
+    "HKD": "FTSE 3-Month US Dollar Eurodeposit - Total Return",
+}
+# A series whose local data matches no single currency this well is a
+# multi-currency composite (see data.identify_sources).
+MIXED_CURRENCY_FIT = 0.005
 
 # Series of the local-currency universe left out of the euro data.
 EXCLUDED_SERIES = {
@@ -180,14 +217,14 @@ RANK_BY = sharpe_ratio_lo                # Lo (2002): Sharpe ratio corrected for
 MIQP_OBJECTIVES = ("min_variance", "min_variance_target_return")
 MIQP_WEIGHTINGS = ("equal", "optimised")   # exactly m bonds at 1/m (MIQP), or free weights up to 1/m (QP)
 MIQP_TIME_LIMIT = 300                  # seconds per problem; the best portfolio found is used
-MIQP_RESULTS_PATH = "results_miqp.parquet"
+MIQP_RESULTS_PATH = f"results_miqp{SUFFIX}.parquet"
 
 # ------------------------------------------------- 8. random-portfolio baseline
 RANDOM_PORTFOLIOS = 10_000            # random portfolios per portfolio size m
 RANDOM_SEED = 2026                    # fixed, so the draws are reproducible
-RANDOM_RESULTS_PATH = "results_random.parquet"
+RANDOM_RESULTS_PATH = f"results_random{SUFFIX}.parquet"
 
 # ---------------------------------------------------------- 9. seed check
 SEED_CHECK_TOP = 100                  # the best strategies by RANK_BY are rechecked ...
 SEED_CHECK_SEEDS = 20                 # ... with this many other tie-breaking seeds
-SEED_CHECK_RESULTS_PATH = "results_seed_check.parquet"
+SEED_CHECK_RESULTS_PATH = f"results_seed_check{SUFFIX}.parquet"

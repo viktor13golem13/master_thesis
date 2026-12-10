@@ -43,28 +43,44 @@ def split_by_year(series: pd.DataFrame | pd.Series, years: list[int]) -> dict[in
 
 # -------------------------------- step 0: building train and test in euro
 
-def build_train_test(download: pd.DataFrame, local: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series]:
+def build_train_test(download: pd.DataFrame, local: pd.DataFrame,
+                     returns: str = "euro") -> tuple[pd.DataFrame, pd.DataFrame, pd.Series]:
     """
-    Train and test as euro total-return levels, and the benchmark.
+    Train and test as total-return levels, and the benchmark.
 
     download is read_library_download(), local the local-currency data
-    (build_local_train_test, train and test joined). Every series is
+    (build_local_train_test, train and test joined), returns one of
+    "euro", "hedged_free", "hedged" (see config.RETURNS). With the source and
+    currency of every series from config.SERIES_SOURCES_PATH (identify_sources):
 
-        its source / units of the source's currency per euro,
+      euro         source / units of the source's currency per euro
+      hedged_free  total return in its own currency ('own'): the '(RI)'
+                   download, or else the local data ('~E' is not used)
+      hedged       own * euro deposit / deposit of its own currency, i.e. daily
+                   own return - its deposit rate + euro deposit rate; only for
+                   currencies in config.DEPOSIT_RATES (the others are left out)
 
-    with the source and currency listed in config.SERIES_SOURCES_PATH
-    (written by identify_sources). The risk-free series is already in euro.
+    The risk-free series is the euro deposit in all three.
     """
     dates = local.index
     per_euro = exchange_rates(download).reindex(dates)
+    deposits = {currency: local[series] for currency, series in config.DEPOSIT_RATES.items()}
     sources = pd.read_csv(config.SERIES_SOURCES_PATH, index_col="series", keep_default_na=False)
     prices = {}
-    for series, (request, currency) in sources[["request", "currency"]].iterrows():
-        source = download[request].reindex(dates) if request else local[series]
-        prices[series] = source / per_euro[currency]
+    for series, (request, currency, own_currency) in sources[["request", "currency", "own_currency"]].iterrows():
+        own = download[request].reindex(dates) if request.endswith("(RI)") else local[series]
+        if returns == "euro":
+            source = download[request].reindex(dates) if request else local[series]
+            prices[series] = source / per_euro[currency]
+        elif returns == "hedged_free":
+            prices[series] = own
+        elif own_currency in deposits:
+            prices[series] = own * deposits["EUR"] / deposits[own_currency]
     prices = pd.DataFrame(prices)
     prices[config.RISK_FREE_SERIES] = local[config.RISK_FREE_SERIES]
-    benchmark = download[config.BENCHMARK_REQUEST].reindex(dates).rename("benchmark")
+    benchmark = download[config.BENCHMARK_REQUEST[returns]].reindex(dates).rename("benchmark")
+    if returns == "hedged":
+        benchmark = (benchmark * deposits["EUR"] / deposits["USD"]).rename("benchmark")
     train = prices.loc[f"{config.TRAIN_YEARS[0]}-01-01":f"{config.TRAIN_YEARS[1]}-12-31"]
     test = prices.loc[f"{config.TEST_YEARS[0]}-01-01":f"{config.TEST_YEARS[1]}-12-31"]
     return train, test, benchmark
@@ -89,6 +105,11 @@ def identify_sources(download: pd.DataFrame, local: pd.DataFrame) -> pd.DataFram
 
     'fit' is matching_currency's distance between the converted source and the euro
     version (0 = they move identically; rounding of the euro version makes it slightly positive).
+
+    'own_currency' is the currency of the series' own total return (used for
+    hedging): the source's currency, except for euro versions, where it is found
+    the same way from the local data; 'mixed' for multi-currency composites, whose
+    local data matches no single currency (distance above config.MIXED_CURRENCY_FIT).
     """
     removed = set(removed_series(local)["series"])
     universe = [c for c in local.columns if c not in removed]
@@ -110,7 +131,11 @@ def identify_sources(download: pd.DataFrame, local: pd.DataFrame) -> pd.DataFram
         else:
             request = ""
             currency, fit = matching_currency(local[series], euro.reindex(local.index), per_euro)
-        rows[series] = {"request": request, "currency": currency, "fit": fit}
+        own_currency = currency
+        if request.endswith("~E"):
+            own_currency, own_fit = matching_currency(local[series], euro.reindex(local.index), per_euro)
+            own_currency = own_currency if own_fit <= config.MIXED_CURRENCY_FIT else "mixed"
+        rows[series] = {"request": request, "currency": currency, "fit": fit, "own_currency": own_currency}
     sources = pd.DataFrame.from_dict(rows, orient="index")
     sources.index.name = "series"
     return sources

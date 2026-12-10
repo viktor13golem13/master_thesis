@@ -34,9 +34,9 @@ def test_local_train_and_test_are_rebuilt_exactly_from_raw_files():
 
 
 @needs_library_download
-def test_euro_train_test_and_benchmark_are_rebuilt_from_the_downloads():
+def test_train_test_and_benchmark_are_rebuilt_from_the_downloads():
     local = pd.concat([read(config.TRAIN_LOCAL_PATH), read(config.TEST_LOCAL_PATH)])
-    train, test, benchmark = build_train_test(read_library_download(), local)
+    train, test, benchmark = build_train_test(read_library_download(), local, config.RETURNS)
     pd.testing.assert_frame_equal(train, read(config.TRAIN_PATH), check_freq=False, rtol=1e-12)
     pd.testing.assert_frame_equal(test, read(config.TEST_PATH), check_freq=False, rtol=1e-12)
     pd.testing.assert_series_equal(benchmark, read(config.BENCHMARK_PATH).iloc[:, 0], check_freq=False, rtol=1e-12)
