@@ -228,3 +228,6 @@ RANDOM_RESULTS_PATH = f"results_random{SUFFIX}.parquet"
 SEED_CHECK_TOP = 100                  # the best strategies by RANK_BY are rechecked ...
 SEED_CHECK_SEEDS = 20                 # ... with this many other tie-breaking seeds
 SEED_CHECK_RESULTS_PATH = f"results_seed_check{SUFFIX}.parquet"
+
+# --------------------------------------------------- 11. parameter importance
+IMPORTANCE_RESULTS_PATH = f"results_importance{SUFFIX}.csv"
